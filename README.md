@@ -190,8 +190,10 @@ Rules that the whole pipeline follows (and that the report defends):
   the split, and applied unchanged to validation and test.
 * **Model selection.** Early stopping on validation macro-F1; test is never used for any
   decision.
-* **Stochasticity.** 5 seeds for the headline comparison, 3 for secondary experiments,
-  `mean ± std` always reported; a single run is never presented as "the result".
+* **Stochasticity.** 3 seeds for every number reported here (the script defaults to 5 for
+  the headline comparison; 3 already shows that several of the differences we discuss are
+  the same size as the seed noise), `mean ± std` always; a single run is never presented as
+  "the result".
 * **Fairness.** Same windows, same optimiser budget, same metrics for all models.
   Parameter counts are reported because exact matching across families is impossible;
   all models have nearly the same size (transformer 68 k, CNN 54 k, GRU 54 k).
@@ -203,69 +205,159 @@ Rules that the whole pipeline follows (and that the report defends):
 
 ## 8. Results
 
-Measured on the official UCI test split (2947 windows from 9 volunteers never seen in
-training). Mean ± standard deviation over **3 seeds**; the test set was evaluated once per
-run. (`run_experiment.sh` runs 5 seeds for the headline comparison; the shipped numbers use
-seeds 0–2, which are already enough to see that the differences are of the same size as the
-seed noise.)
+All numbers below are on the **official UCI test split** (2947 windows from 9 volunteers
+never seen in training), mean ± standard deviation over **3 seeds**. The test set was
+evaluated once per run; nothing in the model-selection loop ever saw it.
+
+### 8.1 Headline comparison (approximately matched capacity)
 
 | model | params | test accuracy | test macro-F1 | train time |
 |---|---|---|---|---|
-| **1D CNN** | 54 150 | **0.9140 ± 0.0108** | **0.9152 ± 0.0111** | **22 s** |
-| **Transformer, causal + anytime loss** | 67 718 | 0.9004 ± 0.0203 | 0.9001 ± 0.0204 | 502 s |
-| GRU | 54 150 | 0.8899 ± 0.0136 | 0.8908 ± 0.0139 | 158 s |
-| Transformer, bidirectional | 67 718 | 0.8786 ± 0.0131 | 0.8773 ± 0.0128 | 542 s |
-| Logistic regression (45 features) | 276 | 0.8293 | 0.8260 | 3 s |
-| Majority class | 1 | 0.1822 | 0.0514 | — |
+| **1D CNN** | 54 150 | **0.9140 ± 0.0108** | **0.9152 ± 0.0111** | **20 s** |
+| transformer, causal + anytime loss | 67 718 | 0.9004 ± 0.0203 | 0.9001 ± 0.0204 | 375 s |
+| transformer, bidirectional, **no positional encoding** | 67 718 | 0.8977 ± 0.0139 | 0.8972 ± 0.0138 | 190 s |
+| GRU | 54 150 | 0.8899 ± 0.0136 | 0.8908 ± 0.0139 | 105 s |
+| transformer, bidirectional | 67 718 | 0.8786 ± 0.0131 | 0.8773 ± 0.0128 | 271 s |
+| logistic regression (45 features) | 276 | 0.8293 | 0.8260 | 3 s |
+| majority class | 1 | 0.1822 | 0.0514 | — |
 
-Training times are the fastest observed run per variant on 16 CPU cores (no GPU); several
-runs shared the machine, so they are indicative rather than benchmark-grade.
+Training times are the fastest observed run per variant on 16 CPU cores (no GPU).
 
-**What the numbers say**
+**Reading the table.** Every deep model clearly beats the classical baseline and the trivial
+floor, so the pipeline works. But the best transformer (90.0 ± 2.0) and the CNN
+(91.5 ± 1.1) are **within one standard deviation of each other**: at comparable size and
+with ~5.9 k training windows, self-attention does not clearly beat local convolution, and it
+costs ~20× more compute.
 
-1. Every deep model clearly beats the classical baseline (82.6 %) and the majority floor
-   (18.2 %), so the pipeline is working.
-2. The CNN (91.5 ± 1.1) and the best transformer (90.0 ± 2.0) are **within one standard
-   deviation of each other**. At approximately matched capacity (54 k vs 68 k parameters)
-   and with ~5.9 k training windows, self-attention does **not** clearly beat local
-   convolution — it merely matches it.
-3. The price of matching is visible in the last column: ~22 s versus ~8 min, i.e. roughly
-   **20× more compute**, and the transformer is also less stable across seeds
-   (± 2.0 vs ± 1.1 F1 points).
-4. The **causal + anytime** transformer is the stronger of the two transformer variants
-   (90.0 vs 87.7), even though it is restricted to seeing the past. Training one classifier
-   at several readout positions acts as a regulariser and yields the early-classification
-   curve below for free.
-5. Errors concentrate in **SITTING ↔ STANDING** (`fig_confusion`): a waist-mounted phone
-   cannot easily separate those two static postures. WALKING and LAYING are nearly perfect.
-6. Validation macro-F1 sits ~7 points above test F1 for every model. The four validation
-   volunteers are simply easier than the nine test volunteers, which means early stopping
-   is noisier than the test numbers suggest (see Limitations).
+### 8.2 Data efficiency
 
-### Early classification (causal transformer, seed 0)
+| training windows | fraction | CNN macro-F1 | transformer macro-F1 |
+|---|---|---|---|
+| 296 | 5 % | 0.9021 ± 0.0057 | 0.8314 ± 0.0209 |
+| 591 | 10 % | 0.9007 ± 0.0172 | 0.8377 ± 0.0133 |
+| 1478 | 25 % | 0.9219 ± 0.0020 | 0.8521 ± 0.0253 |
+| 2958 | 50 % | 0.9210 ± 0.0112 | 0.8739 ± 0.0237 |
+| 5916 | 100 % | 0.9152 ± 0.0111 | 0.8773 ± 0.0128 |
 
-| sensor time used | 320 ms | 640 ms | 960 ms | 1280 ms | 1600 ms | 1920 ms | 2560 ms |
+Two different curves:
+
+* the **CNN is flat** — it reaches 90 % with 296 windows and never changes much. Its
+  inductive bias (locality, weight sharing, translation equivariance) is already enough;
+* the **transformer improves monotonically**, roughly one point per doubling of data
+  (+4.6 points from 5 % to 100 %), but stays 3–7 points behind across the whole range.
+
+We can say that attention is more data-hungry on this task, because the trend is monotone.
+We *cannot* say where the curves would cross: extrapolating past 100 % of a dataset we do not
+have would be speculation.
+
+### 8.3 Early classification (causal transformer, exact for every prefix)
+
+| sensor time | 0.32 s | 0.64 s | 0.96 s | 1.28 s | 1.60 s | 1.92 s | 2.56 s |
 |---|---|---|---|---|---|---|---|
 | timesteps | 16 | 32 | 48 | 64 | 80 | 96 | 128 |
 | test accuracy | 0.824 | 0.863 | 0.869 | 0.871 | 0.874 | 0.874 | 0.877 |
 
-One causal model covers the whole latency–accuracy trade-off: **82 % accuracy from 0.32 s
-of sensor data**, 88 % from the full 2.56 s window. A CNN or GRU trained on full windows
-has to be truncated at test time and suffers a distribution shift; the causal transformer
-was trained under exactly the condition it is evaluated in.
+82 % accuracy from 0.32 s of sensor data; the last 80 % of the window buys 5 points. Because
+of the causal mask this is *exact*, not an approximation (proved by
+`test_causal_model_prefix_is_exact`). A CNN trained on full windows can be truncated too, but
+that is a distribution shift for it, so the comparison is not symmetric and we do not claim
+it is.
 
-### What the attention learned
+### 8.4 Ablations: none of the transformer's knobs matter here
 
-`results/attention_stats.json` (row entropy: 1.0 = uniform, 0.0 = one-hot):
+| variation | test macro-F1 | Δ vs baseline |
+|---|---|---|
+| baseline (bidirectional, 4 heads, depth 2, d_model 64) | 0.8773 ± 0.0128 | — |
+| no positional encoding | 0.8972 ± 0.0138 | **+2.0** (n.s.) |
+| 1 head instead of 4 | 0.8737 ± 0.0169 | −0.4 (n.s.) |
+| depth 1 instead of 2 | 0.8665 ± 0.0127 | −1.1 |
+| depth 3 instead of 2 | 0.8847 ± 0.0102 | +0.7 (n.s.) |
+| **capacity: d_model 128, 8 heads (4× the parameters)** | 0.8863 ± 0.0154 | +0.9 (n.s.) |
 
-* causal model: normalised entropy **0.78**, with monotone decay by lag — heads put
-  ~4–7× more weight on the last few samples than on distant ones. A learned
-  *recency* profile, which is what a sensor window should look like.
-* bidirectional model: entropy **0.94–0.99**, i.e. almost uniform attention. With this
-  little data it never learned to select, and behaves like "MLP per timestep + average
-  pooling". This is the honest explanation for why it trails the CNN.
+"n.s." = the paired difference per seed is smaller than the seed-to-seed spread; with three
+seeds none of these effects is statistically separable from noise.
 
-Full tables: `results/results.md`. Figures: `results/*.png` (vector versions `.pdf`).
+Two consequences worth stating explicitly:
+
+* **The gap is not a capacity artefact.** Quadrupling the parameters (266 502, i.e. 5× the
+  CNN) buys ~1 point and roughly triples the training time. The transformer does not lose to
+  the CNN because it was too small.
+* **Positional encoding did not help** — it surprisingly cost about 2 points (not
+  significant, but consistent in two of three seeds). This is consistent with the attention
+  analysis in §8.6: a model whose attention is near-uniform and whose readout is mean
+  pooling is almost permutation-invariant, and for a 2.56 s activity window the *distribution*
+  of sensor values carries most of the class information, not their exact order. It is a
+  useful negative result: the textbook argument that PE is necessary assumes a task where
+  order matters.
+
+#### Is the causal model's advantage the mask, or the objective?
+
+The causal + anytime model was the best transformer, but it differs from the bidirectional
+one in *two* ways. Running the missing cell (causal mask, loss only at the last position)
+separates them:
+
+| variant | test macro-F1 | paired Δ |
+|---|---|---|
+| bidirectional, mean-pool readout | 0.8773 ± 0.0128 | — |
+| causal mask, last-position readout | 0.8796 ± 0.0176 | **+0.2 ± 0.9** (nothing) |
+| causal mask + anytime loss | 0.9001 ± 0.0204 | **+2.0 ± 1.1** (positive in 3/3 seeds) |
+
+So the gain comes from the **multi-position training objective**, not from causality. The
+mechanism is deep supervision: asking the classifier to be correct at 16, 32, … 128 samples
+keeps the representation at *every* position class-discriminative, instead of relying on one
+global summary at the end. The mask merely restricts what the model may see.
+
+### 8.5 The leakage experiment was inconclusive (and that is worth reporting)
+
+We expected that a window-level validation split (random 15 % of overlapping windows) would
+inflate validation accuracy relative to a subject-level split, because neighbouring windows
+share half their samples. It did not: validation macro-F1 was 0.961 (window split) versus
+0.960 (subject split), and the validation–test gap was 0.071 versus 0.079.
+
+The explanation is a confound: the two splits also differ in *difficulty* (four particular
+volunteers versus a random window sample from all seventeen), and that difference is the same
+size as the leakage effect we were trying to measure. The honest conclusion is that our
+design cannot isolate the leak, which is why we keep the subject-wise split on principle (it
+is the only one that measures generalisation to unseen people) without attaching a number to
+its benefit.
+
+### 8.6 What the attention learned
+
+Row entropy, normalised so 1.0 = uniform over the visible positions
+(`results/attention_stats.json`):
+
+| model | normalised entropy | interpretation |
+|---|---|---|
+| causal | ≈ 0.78 | non-trivial, mass decays with lag (≈ 4–7× more on the last few samples) |
+| bidirectional | ≈ 0.94–0.99 | essentially uniform: the heads never learned to select |
+
+The causal model learned a **recency** profile, which is what a sensor window should look
+like. The bidirectional model behaved like "MLP per timestep + average pooling" — using
+attention, but not *learning to attend*. That is the most plausible explanation for its
+3.8-point deficit against the CNN, and it is a result rather than a bug.
+
+### 8.7 Error analysis
+
+SITTING ↔ STANDING dominates the confusion matrix (≈ 113 sitting windows predicted as
+standing, 94 the other way; WALKING and LAYING are near-perfect). Physically sensible: with a
+waist-mounted phone those two static postures differ mainly by small trunk-angle changes.
+
+### 8.8 Summary of what the results show
+
+1. **Accuracy.** At matched capacity, attention ties or slightly trails local convolution
+   (90.0 ± 2.0 vs 91.5 ± 1.1). No architectural knob we tried changes that.
+2. **Cost.** The transformer needs ~20× the training time for that result, and its accuracy
+   varies twice as much across seeds.
+3. **Data.** The CNN is saturated at 296 windows; the transformer needs far more data than
+   this dataset offers before it could catch up.
+4. **Where attention does pay off.** One causal model gives an exact accuracy–latency curve
+   (82 % at 0.32 s), and it learned a sensible recency profile. The gain it shows over the
+   bidirectional model comes from the *anytime objective*, not from the mask (§8.4). The
+   mechanism works; on this task and budget its flexibility simply is not converted into
+   accuracy.
+
+Full tables: `results/results.md`. Figures: `results/*.png` (vector `.pdf` versions).
+Every individual run, with its seed and full configuration, is in `runs/`.
 
 ## 9. Runtime
 
@@ -280,8 +372,8 @@ graded in):
 | transformer, causal + anytime | 7–9 min | 13 |
 | logistic regression | 3 s | — |
 
-The full grid (`run_experiment.sh`, 5 seeds, experiments E0–E4) takes roughly **5–8 hours**
-on CPU, which is why every run is resumable and the results are shipped as JSON. A GPU
+The full grid (`run_experiment.sh`, experiments E0–E6) takes roughly **6–9 hours** on CPU,
+which is why every run is resumable and the results are shipped as JSON. A GPU
 (`--device cuda`, or `bash install.sh --cuda`) reduces transformer training by roughly an
 order of magnitude, but the CPU numbers above are the ones that matter for reproducing the
 submitted results in the SFC VM.
@@ -290,8 +382,15 @@ submitted results in the SFC VM.
 
 * The dataset is small and clean (30 volunteers, waist-mounted phone, one sampling rate).
   Results do not automatically transfer to other placements or devices.
-* The transformer is deliberately tiny (68 k parameters, 2 layers). The comparison says
-  nothing about whether a large pre-trained model would win.
+* The transformer is deliberately small (68 k parameters, 2 layers), and the capacity
+  ablation (266 k parameters) did not change the conclusion — but that is still far from a
+  modern large pre-trained model, so nothing here rules out that one would win.
+* The ablation differences (no positional encoding, 1 head, depth ±1, 4× capacity) are all
+  within the seed noise at n = 3. The +2-point effect of removing positional encoding is
+  suggestive, not established; 5–10 seeds would settle it.
+* The leakage experiment was inconclusive (§8.5): validation difficulty and window overlap
+  are confounded, so we cannot quantify the leak, only argue for the subject-wise split on
+  principle.
 * Attention has quadratic cost in window length: one `32 × 4 heads × 128 × 128` weight
   tensor is 8.4 MB in float32, and several such tensors are alive per layer during
   backpropagation. Doubling the window to 256 samples quadruples that, which is why windows

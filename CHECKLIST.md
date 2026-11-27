@@ -76,8 +76,10 @@ transformer implemented by hand and compared against three baselines.
 
 ## Still to do before submission
 
-1. Run the full grid: `bash run_experiment.sh` (resumable, ~5–8 h on CPU; overnight).
-2. Write `report/report.pdf` following `report/outline.md` and fill in real numbers.
+1. ~~Run the full grid~~ — done: 47 runs in `runs/main/` (E0–E6, 3 seeds; E7 = causal mask
+   without the anytime loss). Re-run with `bash run_experiment.sh` only if you add seeds.
+2. Write `report/report.pdf` following `report/outline.md`; the numbers and the
+   interpretation are already drafted in `report/theory-notes.md` §6–§7.
 3. Add the AI-use paragraph and your name/login to the report header.
 4. Make the slides (3–5) and rehearse the 3-minute talk.
 5. `bash make_submission.sh <login>` and check the archive listing.

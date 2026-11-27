@@ -22,15 +22,15 @@ DEVICE=${DEVICE:-auto}
 DEV="--device $DEVICE"
 
 if [ "${QUICK:-0}" = "1" ]; then
-  SEEDS="0"
-  SEEDS3="0"
-  EPOCHS=4
-  FRACS="0.10 1.00"
+  SEEDS="${SEEDS:-0}"
+  SEEDS3="${SEEDS3:-0}"
+  EPOCHS="${EPOCHS:-4}"
+  FRACS="${FRACS:-0.10 1.00}"
 else
-  SEEDS="0 1 2 3 4"        # 5 seeds for the headline comparison
-  SEEDS3="0 1 2"           # 3 seeds for the secondary experiments (cheaper)
-  EPOCHS=30
-  FRACS="0.05 0.10 0.25 0.50 1.00"
+  SEEDS="${SEEDS:-0 1 2 3 4}"   # 5 seeds for the headline comparison
+  SEEDS3="${SEEDS3:-0 1 2}"     # 3 seeds for the secondary experiments (cheaper)
+  EPOCHS="${EPOCHS:-30}"
+  FRACS="${FRACS:-0.05 0.10 0.25 0.50 1.00}"
 fi
 
 run() {
@@ -83,6 +83,13 @@ for s in $SEEDS3; do
   run --model transformer --mask none --n-heads 1        --seed "$s"   # one head
   run --model transformer --mask none --depth 1          --seed "$s"   # one layer
   run --model transformer --mask none --depth 3          --seed "$s"   # three layers
+done
+
+# --------------------------------------------------------------------------------------
+banner "E7  mask vs objective: is the causal model's gain from the mask or the anytime loss?"
+# Compare with E1's causal+anytime run: same mask, without the multi-position loss.
+for s in $SEEDS3; do
+  run --model transformer --mask causal --seed "$s"
 done
 
 # --------------------------------------------------------------------------------------

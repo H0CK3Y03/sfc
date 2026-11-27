@@ -6,8 +6,11 @@
 # the school login. For variant 5 and login "xlogin00" that is 5-xlogin00.zip.
 #
 # The archive must contain source code, configuration files, install/run scripts, README and
-# the technical report PDF. It must NOT contain the virtual environment, the dataset, caches
-# or trained models that can be regenerated (the assignment asks for exactly this filtering).
+# the technical report PDF. It must NOT contain the virtual environment, the dataset (20+ MB)
+# or per-run logs (runs/, ~20 MB), which can be regenerated.
+#
+# results/ IS included (1.9 MB): tables and figures are the evidence the report refers to, and
+# they let the reader check the numbers without re-running a 6-hour grid.
 #
 # Usage:
 #   bash make_submission.sh xlogin00
@@ -37,7 +40,6 @@ rm -f "$NAME"
 zip -r -9 "$NAME" . \
   -x ".venv/*" \
   -x "runs/*" \
-  -x "results/*" \
   -x "data/raw/*" \
   -x "**/__pycache__/*" \
   -x "*.pyc" \
