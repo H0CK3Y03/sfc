@@ -1,0 +1,10 @@
+# Files that must not end up in the submission archive (the assignment asks for source
+# code, scripts, README and the report -- not virtual environments or caches).
+.venv/
+__pycache__/
+*.pyc
+data/raw/
+runs/
+results/
+*.zip
+.DS_Store

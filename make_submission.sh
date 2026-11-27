@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#
+# make_submission.sh -- build the archive that is uploaded to the faculty information system.
+#
+# The assignment fixes the name: n-login.zip, where n is the variant number and login is
+# the school login. For variant 5 and login "xlogin00" that is 5-xlogin00.zip.
+#
+# The archive must contain source code, configuration files, install/run scripts, README and
+# the technical report PDF. It must NOT contain the virtual environment, the dataset, caches
+# or trained models that can be regenerated (the assignment asks for exactly this filtering).
+#
+# Usage:
+#   bash make_submission.sh xlogin00
+#   VARIANT=5 bash make_submission.sh xlogin00
+#
+set -euo pipefail
+cd "$(dirname "$0")"
+
+LOGIN=${1:-}
+VARIANT=${VARIANT:-5}
+
+if [ -z "$LOGIN" ]; then
+  echo "usage: bash make_submission.sh <login>    (e.g. bash make_submission.sh xlogin00)" >&2
+  exit 2
+fi
+
+NAME="${VARIANT}-${LOGIN}.zip"
+
+if [ ! -f report/report.pdf ]; then
+  echo "warning: report/report.pdf is missing. The assignment requires the report in the" >&2
+  echo "         archive; build it first and put it at report/report.pdf." >&2
+fi
+
+rm -f "$NAME"
+# -r = recursive, -9 = best compression.
+# -x = exclude: generated/huge/regenerable things.
+zip -r -9 "$NAME" . \
+  -x ".venv/*" \
+  -x "runs/*" \
+  -x "results/*" \
+  -x "data/raw/*" \
+  -x "**/__pycache__/*" \
+  -x "*.pyc" \
+  -x "*.zip" \
+  -x ".git/*" \
+  > /dev/null
+
+echo "created $NAME"
+echo
+unzip -l "$NAME" | tail -n +4 | head -40
+echo
+echo "total size: $(du -h "$NAME" | cut -f1)"

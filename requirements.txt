@@ -1,0 +1,10 @@
+# Python dependencies for the HAR / transformer project.
+#
+# PyTorch is NOT listed here on purpose: install.sh picks the CPU or the CUDA build
+# (they come from different package indexes and only one of them should be installed).
+# If you prefer to do it by hand:
+#     pip install torch --index-url https://download.pytorch.org/whl/cpu
+#
+numpy>=1.24
+matplotlib>=3.7
+scikit-learn>=1.3

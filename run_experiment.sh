@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+#
+# run_experiment.sh -- the full experiment grid from the report.
+#
+# Every run is independent and resumable: if a results file already exists, that run is
+# skipped. If the machine crashes or you stop the script, run it again and it continues.
+#
+#   bash run_experiment.sh              # full grid (~5-8 h on CPU, ~30 min on a GPU)
+#   QUICK=1 bash run_experiment.sh      # tiny version for checking the plumbing (~5 min)
+#   DEVICE=cuda bash run_experiment.sh  # use a GPU
+#   SEEDS="0 1 2" bash run_experiment.sh
+#
+# The grid is deliberately small. The assignment says a well-executed comparison of two or
+# three methods is worth more than a superficial test of many variants.
+#
+set -euo pipefail
+cd "$(dirname "$0")"
+
+PY=${PY:-.venv/bin/python}
+OUT=${OUT:-runs/main}
+DEVICE=${DEVICE:-auto}
+DEV="--device $DEVICE"
+
+if [ "${QUICK:-0}" = "1" ]; then
+  SEEDS="0"
+  SEEDS3="0"
+  EPOCHS=4
+  FRACS="0.10 1.00"
+else
+  SEEDS="0 1 2 3 4"        # 5 seeds for the headline comparison
+  SEEDS3="0 1 2"           # 3 seeds for the secondary experiments (cheaper)
+  EPOCHS=30
+  FRACS="0.05 0.10 0.25 0.50 1.00"
+fi
+
+run() {
+  # one line per run; train.py skips it if the JSON already exists
+  "$PY" src/train.py --out "$OUT" --epochs "$EPOCHS" $DEV "$@"
+}
+
+banner() { printf '\n==== %s ====\n' "$*"; }
+
+# --------------------------------------------------------------------------------------
+banner "E0  sanity floor: majority class and logistic regression"
+# If the transformer cannot beat these, something is broken (or the task is trivial).
+for s in 0; do
+  run --model majority --seed "$s"
+  run --model logreg   --seed "$s"
+done
+
+# --------------------------------------------------------------------------------------
+banner "E1  headline comparison: 4 models x 5 seeds"
+# transformer (bidirectional, encoder), transformer (causal + anytime loss), CNN, GRU
+for s in $SEEDS; do
+  run --model transformer --mask none          --seed "$s"
+  run --model transformer --mask causal --anytime-loss --seed "$s"
+  run --model cnn --seed "$s"
+  run --model gru --seed "$s"
+done
+
+# --------------------------------------------------------------------------------------
+banner "E2  data efficiency: accuracy vs fraction of the training set"
+# The 1.00 runs already exist from E1 and will be skipped.
+for f in $FRACS; do
+  for s in $SEEDS3; do
+    run --model transformer --mask none --frac "$f" --seed "$s"
+    run --model cnn                       --frac "$f" --seed "$s"
+  done
+done
+
+# --------------------------------------------------------------------------------------
+banner "E3  leakage check: window-level validation split"
+# val_mode=window puts overlapping windows from the same volunteer on both sides.
+# Expect: validation accuracy clearly higher than test accuracy. Quantifies the leak.
+for s in $SEEDS3; do
+  run --model transformer --mask none --val-mode window --seed "$s"
+done
+
+# --------------------------------------------------------------------------------------
+banner "E4  ablations: which part of the transformer matters?"
+for s in $SEEDS3; do
+  run --model transformer --mask none --pos-encoding none --seed "$s"   # no position info
+  run --model transformer --mask none --n-heads 1        --seed "$s"   # one head
+  run --model transformer --mask none --depth 1          --seed "$s"   # one layer
+  run --model transformer --mask none --depth 3          --seed "$s"   # three layers
+done
+
+# --------------------------------------------------------------------------------------
+banner "E6  capacity (optional, slow): does a wider transformer close the gap?"
+# 4x more parameters and 2-3x more training time. Included because a reviewer will ask
+# whether the gap in E1 is a capacity artefact. Expect it to help, but to cost far more
+# compute than the CNN; that trade-off is itself a result.
+for s in $SEEDS3; do
+  run --model transformer --mask none --d-model 128 --n-heads 8 --d-ff 256 \
+      --lr 5e-4 --epochs 60 --patience 15 --seed "$s"
+done
+
+# --------------------------------------------------------------------------------------
+banner "E5  aggregate results and draw figures"
+"$PY" src/evaluate.py --runs "$OUT" --out results --min-seeds 1
+
+cat <<EOF
+
+Done. Numbers:  results/results.md
+      Figures:  results/*.png  (also .pdf for the report)
+      Attention examples:
+        $PY src/visualize.py --ckpt $OUT/ckpt/<run_id>__seed0.pt
+EOF
