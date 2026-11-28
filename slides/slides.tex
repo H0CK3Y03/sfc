@@ -1,0 +1,160 @@
+% ---------------------------------------------------------------------------------------
+%  SFC project -- defence slides (3-5 slides, ~3 minutes)
+%
+%  Build:  pdflatex slides.tex
+%  Output: slides.pdf
+%
+%  Fill in \studentname / \studentlogin below. Keep the talk under three minutes: the
+%  remaining seven minutes of the defence are questions.
+% ---------------------------------------------------------------------------------------
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usetheme{default}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamertemplate{caption}{\raggedright\insertcaption\par}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\graphicspath{{../results/}}
+
+\newcommand{\studentname}{Name Surname}
+\newcommand{\studentlogin}{xlogin00}
+
+\title{\textbf{Attention vs.\ convolution on wearable sensor data}}
+\subtitle{Does a transformer earn its cost? --- SFC project, variant 5}
+\author{\studentname\ (\studentlogin)}
+\date{2026/27}
+
+\begin{document}
+
+% ---------------------------------------------------------------------------- 1
+\begin{frame}
+  \titlepage
+  \vspace{-0.4cm}
+  \begin{center}
+    \small
+    \emph{Answer in one line: it matches a small CNN, but does not beat it ---
+    and the measurements explain why.}
+  \end{center}
+\end{frame}
+
+% ---------------------------------------------------------------------------- 2
+\begin{frame}{The mechanism: what was actually implemented}
+  \begin{equation*}
+    \operatorname{Attention}(Q,K,V)=\operatorname{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
+  \end{equation*}
+
+  \begin{itemize}
+    \item $Q=XW_Q,\;K=XW_K,\;V=XW_V$: three learned views of the same window;
+          softmax rows $\rightarrow$ a differentiable lookup.
+    \item $1/\sqrt{d_k}$: keeps scores at unit variance; without it softmax saturates and the
+          gradient dies (measured: max weight $>0.99$).
+    \item 4 heads concatenated and mixed by $W_O$; sinusoidal positions added to every timestep.
+    \item Causal mask $\Rightarrow$ position $t$ sees only $0..t$, so ``classify from $k$
+          samples'' is \emph{exact}, not an approximation.
+  \end{itemize}
+
+  \vspace{0.2cm}
+  \footnotesize
+  Written by hand ($\sim$40 lines); \texttt{torch.nn.MultiheadAttention} used only as a test
+  reference: outputs agree to $<10^{-5}$, 11 unit tests in total.
+\end{frame}
+
+% ---------------------------------------------------------------------------- 3
+\begin{frame}{Setup: one task, four models, equal conditions}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Task} (UCI HAR)\\[2pt]
+      \footnotesize
+      $128$ samples $\times$ 9 inertial channels ($2.56\,$s, 50\,Hz)\\
+      $\rightarrow$ 6 activities\\
+      7352 train / 2947 test windows, subject-disjoint\\
+      4 held-out volunteers for validation
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Models} (parameters)\\[2pt]
+      \footnotesize
+      Transformer encoder (67\,718)\\
+      1D CNN (54\,150)\\
+      GRU (54\,150)\\
+      Logistic regression (276)\\
+      Majority class (floor)
+    \end{column}
+  \end{columns}
+
+  \vspace{0.35cm}
+  \textbf{Fairness and statistics}
+  \begin{itemize}
+    \footnotesize
+    \item identical windows, splits, optimiser budget and metrics for all models
+    \item 3 seeds each; test set evaluated once, never used for selection
+    \item differences reported as \emph{paired} 95\,\% bootstrap intervals;
+          with 3 seeds the smallest sign-flip $p$ is $0.25$, so zero-crossing
+          intervals are called ``not distinguishable''
+  \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------- 4
+\begin{frame}{Results: match, not win --- and the data explains it}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \scriptsize
+      \begin{tabular}{@{}lrr@{}}
+        \toprule
+        model & F1 & time\\
+        \midrule
+        CNN & $\mathbf{0.915}$ & 20\,s\\
+        T causal+anytime & $0.900$ & 375\,s\\
+        GRU & $0.891$ & 105\,s\\
+        T bidirectional & $0.877$ & 271\,s\\
+        logreg & $0.826$ & 3\,s\\
+        \bottomrule
+      \end{tabular}
+
+      \vspace{0.25cm}
+      \footnotesize
+      Paired vs CNN: $-0.015\,[-0.041,+0.006]$\\
+      $\Rightarrow$ not distinguishable, at
+      $\sim$20$\times$ the training time.
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \includegraphics[width=\linewidth]{fig_data_efficiency.pdf}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.1cm}
+  \footnotesize
+  CNN is saturated with \textbf{296 windows}; the transformer gains $\sim$1 point per
+  doubling and is still behind at 100\,\%.
+\end{frame}
+
+% ---------------------------------------------------------------------------- 5
+\begin{frame}{What it means}
+  \begin{itemize}
+    \item \textbf{Not a capacity problem.} 4$\times$ parameters (266\,k, 5$\times$ the CNN):
+          $+0.9$ points, interval includes zero, $\sim$3$\times$ slower.
+    \item \textbf{Attention was not learned selectively.} Row entropy
+          $0.94$--$0.99$ (uniform) for the bidirectional model;
+          removing positional encoding did not hurt. It behaved like
+          MLP + average pooling, while the CNN gets locality for free.
+    \item \textbf{The one real win:} the anytime objective ($+2.3$ points, 3/3 seeds;
+          mask alone $+0.2$). One causal model gives an exact
+          accuracy--latency curve: \textbf{82\,\% from 0.32\,s}, 88\,\% from 2.56\,s.
+  \end{itemize}
+
+  \vspace{0.25cm}
+  \begin{block}{Limitations I will defend}
+    \footnotesize
+    one dataset, one phone placement, 3 seeds, no augmentation, no pre-training;
+    the result is about \emph{this task and this budget}, not about transformers in general.
+  \end{block}
+\end{frame}
+
+\end{document}

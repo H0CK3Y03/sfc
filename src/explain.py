@@ -1,0 +1,298 @@
+"""
+inspect.py -- walk ONE window through the trained network, step by step.
+
+WHY THIS FILE EXISTS
+--------------------
+The assignment's demonstration variant asks for the algorithm to be inspectable ("krokování
+algoritmu", "vizualizace vnitřního stavu"), and the oral defence may ask you to explain any
+number the model produced. This script prints every intermediate quantity for one real test
+window, following the same order as the lecture slides:
+
+    input -> token embedding -> + positional encoding
+          -> [ LayerNorm -> Q,K,V -> scores -> mask -> softmax -> weighted values -> W_O ]
+          -> + residual -> [ LayerNorm -> FFN -> + residual ]
+          -> final LayerNorm -> pooling/readout -> classifier -> probabilities
+
+For every step it prints the shape and a few actual numbers, so the numbers on screen can be
+traced back to the formula in the report.
+
+Usage:
+    .venv/bin/python src/inspect.py                          # default checkpoint, first class
+    .venv/bin/python src/inspect.py --class SITTING --head 1
+    .venv/bin/python src/inspect.py --ckpt runs/main/ckpt/<file>.pt --timestep 100
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+
+import data as D
+import models as M
+from attention import build_mask
+from utils import CLASS_NAMES
+
+
+def pick_window(prep: dict, class_name: str | None, index: int):
+    """Return one standardised test window and its true label.
+
+    --class WALKING picks the first test window of that class; otherwise window `index`
+    of the test set is used. Using a real test window (not a random tensor) keeps the
+    numbers interpretable.
+    """
+    x, y, _ = prep["test"]
+    if class_name:
+        cls = CLASS_NAMES.index(class_name)
+        idx = int(np.flatnonzero(y == cls)[index])
+    else:
+        idx = index
+    return x[idx], int(y[idx]), idx
+
+
+@torch.no_grad()
+def step_through(model, window: np.ndarray, head: int = 0) -> dict:
+    """Run one window through the model manually, keeping every intermediate tensor.
+
+    We deliberately do NOT call model(window): the point is to reproduce the forward pass
+    so that each quantity can be printed and checked against the formulas.
+    """
+    x = torch.from_numpy(window).float().unsqueeze(0)      # (1, T, 9)
+    T = x.size(1)
+    out: dict = {"x": x}
+
+    # ---------------------------------------------------------------- 1. embedding
+    # Every timestep (9 sensor numbers) is projected to d_model numbers. For discrete
+    # inputs the lecture describes this as choosing a row of the embedding matrix E; for
+    # continuous sensor values it is the same idea implemented as a linear projection.
+    h = model.input_proj(x)                                 # (1, T, D)
+    out["embed"] = h
+
+    # ---------------------------------------------------------------- 2. positions
+    # Attention is order-blind, so a position-dependent vector is added.
+    h_pe = model.pos_enc(h)
+    out["pe_added"] = h_pe - h                              # exactly what was added
+    h = model.drop(h_pe)                                    # dropout is identity in eval
+
+    # ---------------------------------------------------------------- 3. attention
+    block = model.blocks[0]
+    # In pre-LN the sub-layer receives LayerNorm(x); in post-LN it receives x directly.
+    z = block.ln1(h) if block.norm == "pre" else h
+    out["normed"] = z
+
+    att = block.attn
+    q = att._split_heads(att.w_q(z))                        # (1, H, T, dk)
+    k = att._split_heads(att.w_k(z))
+    v = att._split_heads(att.w_v(z))
+    dk = q.size(-1)
+    out["q"], out["k"], out["v"] = q, k, v
+
+    scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(dk)   # (1, H, T, T)
+    mask = build_mask(T, model.mask_mode, x.device)
+    if mask is not None:
+        scores = scores.masked_fill(~mask, -1e9)
+    weights = torch.softmax(scores, dim=-1)
+    out["scores"], out["weights"] = scores, weights
+
+    head_values = torch.matmul(weights, v)                  # (1, H, T, dk)
+    merged = head_values.transpose(1, 2).reshape(1, T, -1)  # concatenate heads
+    out["attn_out"] = att.out_proj(merged)                  # (1, T, D)
+
+    # cross-check: the module's own implementation must give the same weights
+    with torch.no_grad():
+        _, w_module = att(z, mask=mask)
+    out["weights_match_module"] = bool(torch.allclose(weights, w_module, atol=1e-6))
+
+    # residual + (post-)normalisation, whichever the model uses
+    if block.norm == "pre":
+        h = h + block.drop1(out["attn_out"])
+    else:
+        h = block.ln1(h + block.drop1(out["attn_out"]))
+    out["after_attn"] = h
+
+    # ---------------------------------------------------------------- 4. feed-forward
+    z2 = block.ln2(h) if block.norm == "pre" else h
+    ff_hidden = block.ffn[0](z2)                            # (1, T, d_ff)
+    out["ffn_hidden"] = ff_hidden
+    ff_out = block.ffn[3](block.ffn[2](block.ffn[1](ff_hidden)))
+    if block.norm == "pre":
+        h = h + block.drop2(ff_out)
+    else:
+        h = block.ln2(h + block.drop2(ff_out))
+    out["after_block0"] = h
+
+    # the remaining blocks (no intermediates kept, but they are the same computation)
+    with torch.no_grad():
+        for b in model.blocks[1:]:
+            h, _ = b(h, mask)
+
+    # ---------------------------------------------------------------- 5. readout
+    h = model.ln_final(h)
+    out["final_hidden"] = h
+    if model.mask_mode == "causal":
+        pooled = h[:, -1]                                   # last position = whole window
+        out["readout"] = "last position (causal mask)"
+    else:
+        pooled = h.mean(dim=1)                              # average over timesteps
+        out["readout"] = "mean over timesteps (bidirectional)"
+    out["pooled"] = pooled
+
+    # ---------------------------------------------------------------- 6. classifier
+    logits = model.head(pooled)                             # (1, 6)
+    out["logits"] = logits
+    out["probs"] = torch.softmax(logits, dim=-1)
+    out["head"] = head
+    return out
+
+
+def show(values: torch.Tensor, n: int = 6) -> str:
+    """Format the first n numbers of a tensor for printing."""
+    flat = values.detach().reshape(-1)[:n].numpy()
+    body = ", ".join(f"{v:+.3f}" for v in flat)
+    return "[" + body + (", ...]" if values.numel() > n else "]")
+
+
+def print_report(model, out: dict, true_label: int, head: int) -> None:
+    print("=" * 78)
+    print("STEP-BY-STEP FORWARD PASS  (one real test window)")
+    print("=" * 78)
+    print(f"model: mask={model.mask_mode}  norm={model.norm}  "
+          f"depth={len(model.blocks)}  heads={model.blocks[0].attn.n_heads}")
+
+    print("\n[1] INPUT                      (1, T=128, C=9)")
+    print(f"    first timestep, all 9 channels: {show(out['x'][0, 0], 9)}")
+
+    print("\n[2] TOKEN EMBEDDING            (1, 128, D)")
+    print(f"    timestep 0 after Linear(9 -> D): {show(out['embed'][0, 0])}")
+    print(f"    positional vector added        : {show(out['pe_added'][0, 0])}")
+
+    print("\n[3] ATTENTION (layer 1)")
+    q, k, weights = out["q"], out["k"], out["weights"]
+    print(f"    Q, K, V per head: q{tuple(q.shape)} k{tuple(k.shape)} v{tuple(out['v'].shape)}")
+    print(f"    q for head {head}, timestep 0: {show(q[0, head, 0])}")
+
+    t_last = weights.size(-1) - 1
+    row = weights[0, head, t_last]
+    top = torch.topk(row, 5)
+    print(f"    softmax row of the LAST query (head {head}) sums to {row.sum():.6f}")
+    print("      top-5 attended keys: " + ", ".join(
+        f"t={int(i)} ({float(p):.3f})" for p, i in zip(top.values, top.indices)))
+    if model.mask_mode == "causal":
+        mid = t_last // 2
+        print(f"      a middle query (t={mid}) can see {mid + 1} of {row.numel()} keys; "
+              f"the other {row.numel() - mid - 1} weights are exactly 0 (masked future)")
+    print(f"    weights reproduce the module's own attention: {out['weights_match_module']}")
+    print(f"    head output -> W_O -> {tuple(out['attn_out'].shape)}; "
+          f"residual added -> {tuple(out['after_attn'].shape)}")
+
+    print("\n[4] FEED-FORWARD (position-wise MLP)")
+    print(f"    hidden layer shape: {tuple(out['ffn_hidden'].shape)}")
+    print(f"    timestep 0 hidden:  {show(out['ffn_hidden'][0, 0])}")
+    print(f"    after residual     : {tuple(out['after_block0'].shape)}")
+
+    print("\n[5] READOUT")
+    print(f"    {out['readout']}")
+    print(f"    pooled vector: {show(out['pooled'][0])}")
+
+    print("\n[6] CLASSIFIER")
+    probs = out["probs"][0]
+    order = torch.argsort(probs, descending=True)
+    for rank, cls in enumerate(order[:3].tolist(), start=1):
+        print(f"    #{rank} {CLASS_NAMES[cls]:<18} p = {float(probs[cls]):.4f}")
+    print(f"    predicted: {CLASS_NAMES[int(order[0])]}   true: {CLASS_NAMES[true_label]}")
+    print(f"    logits: {show(out['logits'][0], 6)}")
+    print()
+
+
+def save_figure(out: dict, true_label: int, head: int, path: Path) -> None:
+    """Four panels: the raw window, the attention matrix, one score row, the probabilities."""
+    x = out["x"][0].numpy()
+    w = out["weights"][0].numpy()
+    fig, axes = plt.subplots(2, 2, figsize=(11, 6.5))
+
+    ax = axes[0, 0]
+    for c in range(x.shape[1]):
+        ax.plot(x[:, c] + 3 * c, lw=0.6)
+    ax.set_title("input: 9 standardised sensor channels (offset for visibility)", fontsize=9)
+    ax.set_xlabel("timestep")
+    ax.set_yticks([])
+
+    ax = axes[0, 1]
+    im = ax.imshow(w[head], cmap="viridis", aspect="auto", vmin=0)
+    ax.set_title(f"attention weights, head {head + 1}", fontsize=9)
+    ax.set_xlabel("key timestep")
+    ax.set_ylabel("query timestep")
+    fig.colorbar(im, ax=ax, fraction=0.046)
+
+    ax = axes[1, 0]
+    ax.plot(w[head, -1])
+    ax.set_title("last query row: where it looks", fontsize=9)
+    ax.set_xlabel("key timestep")
+    ax.set_ylabel("weight")
+    ax.grid(alpha=0.3)
+
+    ax = axes[1, 1]
+    probs = out["probs"][0].numpy()
+    ax.barh(range(len(CLASS_NAMES)), probs,
+            color=["#2b6cb0" if i == int(probs.argmax()) else "#a0aec0"
+                   for i in range(len(CLASS_NAMES))])
+    ax.set_yticks(range(len(CLASS_NAMES)))
+    ax.set_yticklabels(CLASS_NAMES, fontsize=8)
+    ax.set_xlim(0, 1)
+    ax.set_title(f"output probabilities (true: {CLASS_NAMES[true_label]})", fontsize=9)
+
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(path.with_suffix(f".{ext}"), dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ckpt", default="models/har_causal_transformer.pt")
+    ap.add_argument("--class", dest="class_name", default=None, choices=CLASS_NAMES,
+                    help="inspect the first test window of this activity")
+    ap.add_argument("--index", type=int, default=0, help="window index within the class")
+    ap.add_argument("--head", type=int, default=0, help="which attention head to print")
+    ap.add_argument("--data-dir", default="data/raw")
+    ap.add_argument("--out", default="results")
+    args = ap.parse_args()
+
+    ckpt_path = Path(args.ckpt)
+    if not ckpt_path.is_file():
+        print(f"[explain] checkpoint not found: {ckpt_path}\n"
+              f"          train one with run_demo.sh, or pass --ckpt")
+        return 1
+
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    cfg = ckpt["config"]
+    model = M.build_model("transformer", cfg)
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
+
+    prep = D.prepare(args.data_dir, val_mode=cfg["val_mode"],
+                     n_val_subjects=cfg.get("n_val_subjects", 4), frac=1.0, seed=0)
+    window, true_label, idx = pick_window(prep, args.class_name, args.index)
+    print(f"[explain] {ckpt_path.name}")
+    print(f"[explain] test window #{idx}, true class {CLASS_NAMES[true_label]}")
+
+    out = step_through(model, window, head=args.head)
+    print_report(model, out, true_label, args.head)
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = f"inspect_{CLASS_NAMES[true_label].lower()}"
+    save_figure(out, true_label, args.head, out_dir / name)
+    print(f"[explain] wrote {out_dir / (name + '.png')} (and .pdf)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

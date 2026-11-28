@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 from collections import defaultdict
 from pathlib import Path
 
@@ -28,7 +29,7 @@ matplotlib.use("Agg")                     # no display needed; write files inste
 import matplotlib.pyplot as plt
 import numpy as np
 
-from utils import CLASS_NAMES, load_json, mean_std
+from utils import CLASS_NAMES, load_json, mean_std, paired_stats
 
 
 # --------------------------------------------------------------------------------------
@@ -86,6 +87,8 @@ def aggregate(rows: list[dict]) -> list[dict]:
             "model": cfg["model"],
             "mask": cfg.get("mask", "none"),
             "pos_encoding": cfg.get("pos_encoding", "none"),
+            "activation": cfg.get("activation", "n/a"),
+            "norm": cfg.get("norm", "n/a"),
             "n_heads": cfg.get("n_heads", 0),
             "depth": cfg.get("depth", 0),
             "d_model": cfg.get("d_model", 0),
@@ -111,32 +114,152 @@ def aggregate(rows: list[dict]) -> list[dict]:
     return table
 
 
+def attach_cnn_comparisons(table: list[dict]) -> None:
+    """Attach a paired CNN comparison to every transformer variant.
+
+    WHY PAIRED: the two models were trained on exactly the same seeds and the same windows,
+    so pairing run 0 of A with run 0 of B removes the "this seed was a lucky one" part of
+    the variance. Comparing two independent means instead would almost double the noise.
+
+    The reference is the CNN trained on the SAME fraction of data, so the data-efficiency
+    rows are compared fairly too (transformer at 5 % vs CNN at 5 %).
+    """
+    cnn_by_frac = {r["frac"]: r for r in table if r["model"] == "cnn"}
+    for row in table:
+        row["vs_cnn"] = {}
+        if row["model"] != "transformer":
+            continue
+        ref = cnn_by_frac.get(row["frac"])
+        if ref is None:
+            continue
+        a = {r["config"]["seed"]: r["test"]["f1_macro"] for r in row["_runs"]}
+        b = {r["config"]["seed"]: r["test"]["f1_macro"] for r in ref["_runs"]}
+        seeds = sorted(set(a) & set(b))
+        if len(seeds) < 2:
+            continue
+        row["vs_cnn"] = paired_stats([a[s] for s in seeds], [b[s] for s in seeds])
+        row["vs_cnn"]["reference"] = ref["run_id"]
+
+
+def _delta_cell(row: dict) -> str:
+    """Format the paired difference and its 95 % bootstrap interval."""
+    s = row.get("vs_cnn") or {}
+    if not s:
+        return "—"
+    return (f"{s['mean_diff']:+.4f} "
+            f"[{s['ci_low']:+.4f}, {s['ci_high']:+.4f}]")
+
+
+def _win_cell(row: dict) -> str:
+    s = row.get("vs_cnn") or {}
+    return f"{s['n_better']}/{s['n']}" if s else "—"
+
+
 def write_tables(table: list[dict], out_dir: Path) -> None:
-    """Write results.csv (all numbers) and results.md (a paste-ready report table)."""
+    """Write results.csv (all numbers), results.md (paste-ready) and stats.json.
+
+    results.md now carries the paired comparison with the CNN: the mean difference, the
+    95 % bootstrap interval, and on how many seeds the transformer was ahead. An interval
+    that spans zero means "not distinguishable with this many seeds", which is the honest
+    way to report most of our ablations.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
-    fields = ["run_id", "model", "mask", "pos_encoding", "n_heads", "depth", "d_model",
-              "anytime", "frac", "val_mode", "seeds", "acc_mean", "acc_std",
-              "f1_mean", "f1_std", "val_f1_mean", "val_test_gap", "params", "train_seconds"]
+    fields = ["run_id", "model", "mask", "pos_encoding", "activation", "norm",
+              "n_heads", "depth", "d_model", "anytime", "frac", "val_mode", "seeds",
+              "acc_mean", "acc_std", "f1_mean", "f1_std", "val_f1_mean", "val_test_gap",
+              "params", "train_seconds",
+              "vs_cnn_mean_diff", "vs_cnn_ci_low", "vs_cnn_ci_high",
+              "vs_cnn_n_better", "vs_cnn_p_signflip"]
     with (out_dir / "results.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields)
         w.writeheader()
         for row in table:
-            w.writerow({k: row[k] for k in fields})
+            s = row.get("vs_cnn") or {}
+            flat = {k: row[k] for k in fields if k in row}
+            flat.update({
+                "vs_cnn_mean_diff": s.get("mean_diff", ""),
+                "vs_cnn_ci_low": s.get("ci_low", ""),
+                "vs_cnn_ci_high": s.get("ci_high", ""),
+                "vs_cnn_n_better": s.get("n_better", ""),
+                "vs_cnn_p_signflip": s.get("p_signflip", ""),
+            })
+            w.writerow({k: flat.get(k, "") for k in fields})
 
     lines = [
-        "| variant | seeds | test acc | test macro-F1 | val macro-F1 | params | train s |",
-        "|---|---|---|---|---|---|---|",
+        "| variant | seeds | test macro-F1 | val macro-F1 | Δ vs CNN [95% CI] | win | "
+        "params | train s |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for row in sorted(table, key=lambda r: -r["f1_mean"]):
         lines.append(
             f"| {row['run_id']} | {row['seeds']} | "
-            f"{row['acc_mean']:.4f} ± {row['acc_std']:.4f} | "
-            f"{row['f1_mean']:.4f} ± {row['f1_std']:.4f} | "
-            f"{row['val_f1_mean']:.4f} | "
+            f"{row['f1_mean']:.4f} ± {row['f1_std']:.4f} | {row['val_f1_mean']:.4f} | "
+            f"{_delta_cell(row)} | {_win_cell(row)} | "
             f"{row['params']:,} | {row['train_seconds']:.0f} |"
         )
+    lines.append("")
+    lines.append("*Δ vs CNN = paired difference in test macro-F1 against the CNN trained on "
+                 "the same data fraction; the interval is a 95 % bootstrap CI over seeds.*")
+    lines.append("*win = number of seeds on which the transformer beat the CNN.*")
     (out_dir / "results.md").write_text("\n".join(lines) + "\n")
-    print(f"[evaluate] wrote {out_dir/'results.csv'} and {out_dir/'results.md'}")
+
+    stats = {r["run_id"]: r["vs_cnn"] for r in table if r.get("vs_cnn")}
+    (out_dir / "stats.json").write_text(json.dumps(stats, indent=2))
+    print(f"[evaluate] wrote {out_dir/'results.csv'}, {out_dir/'results.md'} "
+          f"and {out_dir/'stats.json'}")
+
+
+def write_ablation_table(table: list[dict], out_dir: Path) -> None:
+    """Compare every architectural variant with the DEFAULT transformer, paired by seed.
+
+    The CNN comparison in results.md answers "does attention beat convolution?". This table
+    answers the different question "which part of the transformer matters?" — so the
+    reference here is the default encoder (bidirectional, GELU, pre-LN, 4 heads, depth 2,
+    d_model 64, sinusoidal positions, trained on all the data), not the CNN.
+
+    Only full-data, subject-split runs are included: mixing training fractions would
+    confound capacity with data.
+    """
+    baseline_id = "transformer_none_pe-sin_h4_d2_dm64_frac1.00_val-subject"
+    baseline = next((r for r in table if r["run_id"] == baseline_id), None)
+    if baseline is None:
+        return
+    base = {r["config"]["seed"]: r["test"]["f1_macro"] for r in baseline["_runs"]}
+
+    rows = []
+    for r in table:
+        if r["model"] != "transformer" or r["frac"] < 0.999 or r["val_mode"] != "subject":
+            continue
+        if r["run_id"] == baseline_id:
+            continue
+        seeds = sorted(set(base) & {x["config"]["seed"] for x in r["_runs"]})
+        cur = {x["config"]["seed"]: x["test"]["f1_macro"] for x in r["_runs"]}
+        s = paired_stats([cur[k] for k in seeds], [base[k] for k in seeds])
+        rows.append((r, s))
+
+    if not rows:
+        return
+
+    lines = [
+        "| variation | test macro-F1 | Δ vs default transformer [95% CI] | win |",
+        "|---|---|---|---|",
+        f"| **default** (bidirectional, GELU, pre-LN, h4, d2, 64) | "
+        f"{baseline['f1_mean']:.4f} ± {baseline['f1_std']:.4f} | — | — |",
+    ]
+    for r, s in sorted(rows, key=lambda x: -x[0]["f1_mean"]):
+        label = r["run_id"].replace("transformer_", "").replace("_frac1.00_val-subject", "")
+        lines.append(
+            f"| {label} | {r['f1_mean']:.4f} ± {r['f1_std']:.4f} | "
+            f"{s['mean_diff']:+.4f} [{s['ci_low']:+.4f}, {s['ci_high']:+.4f}] | "
+            f"{s['n_better']}/{s['n']} |"
+        )
+    lines += ["", "*Interval crossing zero = not distinguishable from the default with 3 seeds.*"]
+    (out_dir / "ablations.md").write_text("\n".join(lines) + "\n")
+    print(f"[evaluate] wrote {out_dir/'ablations.md'}")
+    for r, s in sorted(rows, key=lambda x: -x[0]["f1_mean"]):
+        flag = "" if (s["ci_low"] > 0 or s["ci_high"] < 0) else "  (n.s.)"
+        print(f"           {r['run_id'][:58]:<58} {s['mean_diff']:+.4f}"
+              f" [{s['ci_low']:+.4f}, {s['ci_high']:+.4f}]{flag}")
 
 
 # --------------------------------------------------------------------------------------
@@ -282,10 +405,12 @@ def main() -> int:
         return 1
 
     table = [r for r in aggregate(rows) if r["seeds"] >= args.min_seeds]
+    attach_cnn_comparisons(table)
     table.sort(key=lambda r: -r["f1_mean"])
 
     out_dir = Path(args.out)
     write_tables(table, out_dir)
+    write_ablation_table(table, out_dir)
 
     # print a short summary to the terminal
     print(f"\n{'variant':<60} {'seeds':>5} {'acc':>7} {'f1':>7}")

@@ -34,6 +34,27 @@ Four models are trained on identical data and compared:
 | **Logistic regression** | classical, on 45 hand-made features | the "no deep learning" reference |
 | *majority class* | trivial | sanity floor — if nothing beats it, the pipeline is broken |
 
+### Alignment with the SFC lectures
+
+Every component maps onto the course material; the full table is in
+[`docs/lecture-mapping.md`](docs/lecture-mapping.md). In short:
+
+* the mechanism, the Q/K/V projections, multi-head concatenation, the residual stream, the
+  parallel masked computation and `1/√d_k` all follow the `Transformer.pdf` slides;
+* the project uses the **encoder-only** variant, which the last slide explicitly recommends
+  for classification ("samotný enkodér je vhodný pro klasifikaci");
+* the CNN baseline follows `SFC-02.pdf` (convolution, stride/padding, ReLU, pooling, BN,
+  dropout); the GRU follows the same lecture's recurrent part;
+* training follows `SFC-01.pdf` (cross-entropy, mini-batches, Adam, epochs, dropout,
+  regularisation, early stopping);
+* the reporting follows the probability lecture (mean, variance, spread) with a paired
+  bootstrap interval and an exact sign-flip test.
+
+**Deliberate deviations, both measured rather than assumed:** the FFN defaults to **GELU**
+(used by BERT/GPT) instead of the lecture's **ReLU**, and the norm defaults to **pre-LN**
+instead of the original **post-LN**. Both lecture variants are implemented
+(`--activation relu`, `--norm post`) and run as ablations, so the choice is justified by data.
+
 ## 2. Installation
 
 Tested on Ubuntu (SFC VM) with Python 3.10+, no administrator rights needed.
@@ -72,6 +93,16 @@ bash run_demo.sh
 Runs the 8 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
 data (≈ 1–2 min on CPU), and writes example attention figures to `results/demo/`.
 
+Look inside the network, step by step (good preparation for the defence):
+
+```bash
+.venv/bin/python src/explain.py --class SITTING --head 1
+```
+
+It prints the input, the embedding, the positional vector that was added, the Q/K/V shapes,
+the top-5 attended timesteps, the masked-out future, the FFN activations, the readout, and
+the final probabilities for one real test window — and saves a 4-panel figure.
+
 Single run, with all options visible:
 
 ```bash
@@ -81,7 +112,7 @@ Single run, with all options visible:
 Full experiment grid (resumable — already-finished runs are skipped):
 
 ```bash
-bash run_experiment.sh                 # ~5–8 h on CPU
+bash run_experiment.sh                 # ~6–9 h on CPU
 QUICK=1 bash run_experiment.sh         # tiny smoke version of the whole grid
 DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 .venv/bin/python src/evaluate.py       # tables + figures in results/
@@ -107,6 +138,8 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 | `--d-ff` | `2·d_model` | hidden width of the position-wise FFN |
 | `--mask` | `none` | `none` = bidirectional encoder; `causal` = each timestep sees only the past |
 | `--pos-encoding` | `sin` | positional encoding: `sin`, `learned`, `none` (ablation) |
+| `--activation` | `gelu` | FFN activation: `gelu` (BERT/GPT) or `relu` (the lecture's variant) |
+| `--norm` | `pre` | LayerNorm placement: `pre` (modern) or `post` (original paper, lecture slide 15) |
 | `--anytime-loss` | off | causal only: also compute the loss at intermediate readout positions |
 | `--frac` | `1.0` | fraction of training windows used (data-efficiency experiment) |
 | `--val-mode` | `subject` | `subject` = hold out whole volunteers; `window` = random windows (leaky, for the leakage experiment) |
@@ -132,10 +165,20 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 │   ├── train.py               one run: train, early-stop, evaluate, log JSON + checkpoint
 │   ├── evaluate.py            aggregate seeds → tables (CSV/Markdown) and figures
 │   ├── visualize.py           attention heatmaps and attention-by-lag profiles
+│   ├── explain.py             step-by-step forward pass for one window (for the defence)
 │   └── utils.py               seeding, metrics, JSON logging
 ├── tests/
 │   └── test_attention.py      8 correctness tests of the attention implementation
-├── report/                    technical report (PDF) and its outline
+├── docs/
+│   └── lecture-mapping.md     which lecture slide each piece of code implements
+├── report/
+│   ├── report.pdf             the submitted technical report (4-6 pages)
+│   ├── report.tex             its LaTeX source (build: pdflatex report.tex, twice)
+│   ├── outline.md             page budget and writing plan
+│   └── theory-notes.md        report-ready explanations with all the numbers
+├── slides/
+│   ├── slides.pdf             3-5 defence slides
+│   └── slides.tex             LaTeX source
 ├── runs/                      per-run JSON logs + checkpoints (generated)
 └── results/                   aggregated tables and figures (generated)
 ```
@@ -176,6 +219,9 @@ the hand-written version produces the same numbers.
 | `gradients_flow` | every Q/K/V/FFN parameter receives a non-zero gradient |
 | `attention_is_permutation_equivariant_without_position` | the mechanism is order-blind without PE |
 | `causal_model_prefix_is_exact` | a prediction after k samples uses exactly k samples |
+| `lecture_variants` | ReLU and post-LN also preserve the causal-prefix guarantee |
+| `post_ln_has_no_final_norm` | post-LN consistently has 128 fewer parameters (no final LN) |
+| `paired_stats` | the paired test reports a zero-crossing interval for a noisy effect |
 
 ## 7. Experimental protocol
 
@@ -199,6 +245,11 @@ Rules that the whole pipeline follows (and that the report defends):
   all models have nearly the same size (transformer 68 k, CNN 54 k, GRU 54 k).
 * **Metrics.** Accuracy and macro-F1 (equal weight per class), plus per-class recall and a
   confusion matrix.
+* **Statistics.** Model differences are reported as a *paired* comparison against the CNN on
+  the same seeds: mean difference, 95 % bootstrap interval, and the number of seeds in which
+  the transformer was ahead. Because three seeds cannot support a small effect, we also
+  report the exact sign-flip p-value and say so explicitly (its minimum with n = 3 is 0.25).
+  An interval that spans zero is reported as "not distinguishable", never as a win.
 * **Reproducibility.** Each run writes `runs/<variant>__seed<k>.json` with the full
   configuration, per-epoch history, test metrics and the early-classification curve.
   Checkpoints go to `runs/ckpt/`.
@@ -215,7 +266,6 @@ evaluated once per run; nothing in the model-selection loop ever saw it.
 |---|---|---|---|---|
 | **1D CNN** | 54 150 | **0.9140 ± 0.0108** | **0.9152 ± 0.0111** | **20 s** |
 | transformer, causal + anytime loss | 67 718 | 0.9004 ± 0.0203 | 0.9001 ± 0.0204 | 375 s |
-| transformer, bidirectional, **no positional encoding** | 67 718 | 0.8977 ± 0.0139 | 0.8972 ± 0.0138 | 190 s |
 | GRU | 54 150 | 0.8899 ± 0.0136 | 0.8908 ± 0.0139 | 105 s |
 | transformer, bidirectional | 67 718 | 0.8786 ± 0.0131 | 0.8773 ± 0.0128 | 271 s |
 | logistic regression (45 features) | 276 | 0.8293 | 0.8260 | 3 s |
@@ -263,48 +313,61 @@ of the causal mask this is *exact*, not an approximation (proved by
 that is a distribution shift for it, so the comparison is not symmetric and we do not claim
 it is.
 
-### 8.4 Ablations: none of the transformer's knobs matter here
+### 8.4 Ablations: only depth and the anytime objective matter
 
-| variation | test macro-F1 | Δ vs baseline |
-|---|---|---|
-| baseline (bidirectional, 4 heads, depth 2, d_model 64) | 0.8773 ± 0.0128 | — |
-| no positional encoding | 0.8972 ± 0.0138 | **+2.0** (n.s.) |
-| 1 head instead of 4 | 0.8737 ± 0.0169 | −0.4 (n.s.) |
-| depth 1 instead of 2 | 0.8665 ± 0.0127 | −1.1 |
-| depth 3 instead of 2 | 0.8847 ± 0.0102 | +0.7 (n.s.) |
-| **capacity: d_model 128, 8 heads (4× the parameters)** | 0.8863 ± 0.0154 | +0.9 (n.s.) |
+Every row is compared with the **default transformer** (bidirectional, GELU, pre-LN, 4 heads,
+depth 2, `d_model` 64) on the same seeds. The interval is a 95 % bootstrap CI of the paired
+difference; `win` counts the seeds on which the variant beat the default. Full table:
+`results/ablations.md`.
 
-"n.s." = the paired difference per seed is smaller than the seed-to-seed spread; with three
-seeds none of these effects is statistically separable from noise.
+| variation | test macro-F1 | Δ vs default transformer [95% CI] | win |
+|---|---|---|---|
+| causal + anytime loss | 0.9001 ± 0.0204 | **+0.0228 [+0.0142, +0.0285]** | 3/3 |
+| no positional encoding | 0.8972 ± 0.0138 | +0.0199 [−0.0045, +0.0450] | 2/3 |
+| capacity: `d_model` 128, 8 heads (266 k params, 4×) | 0.8863 ± 0.0154 | +0.0090 [−0.0143, +0.0366] | 2/3 |
+| depth 3 | 0.8847 ± 0.0102 | **+0.0074 [+0.0036, +0.0104]** | 3/3 |
+| causal mask, loss at the last position only | 0.8796 ± 0.0176 | +0.0023 [−0.0046, +0.0128] | 1/3 |
+| FFN activation **ReLU** (the lecture's) | 0.8780 ± 0.0152 | +0.0007 [−0.0053, +0.0082] | 1/3 |
+| **default** (GELU, pre-LN, h4, d2, 64) | 0.8773 ± 0.0128 | — | — |
+| **post-LN** (the original paper's) | 0.8761 ± 0.0095 | −0.0012 [−0.0130, +0.0081] | 2/3 |
+| 1 head instead of 4 | 0.8737 ± 0.0169 | −0.0036 [−0.0179, +0.0072] | 1/3 |
+| depth 1 | 0.8665 ± 0.0127 | **−0.0108 [−0.0241, −0.0026]** | 0/3 |
 
-Two consequences worth stating explicitly:
+Only three intervals exclude zero: the **anytime objective** (+2.3 points), **depth 3**
+(+0.7), and **depth 1** (−1.1). Everything else — four times the parameters, one head instead
+of four, no positional encoding, ReLU vs GELU, pre- vs post-LN — is indistinguishable from
+noise with three seeds.
+
+Consequences worth stating explicitly:
 
 * **The gap is not a capacity artefact.** Quadrupling the parameters (266 502, i.e. 5× the
-  CNN) buys ~1 point and roughly triples the training time. The transformer does not lose to
-  the CNN because it was too small.
-* **Positional encoding did not help** — it surprisingly cost about 2 points (not
-  significant, but consistent in two of three seeds). This is consistent with the attention
-  analysis in §8.6: a model whose attention is near-uniform and whose readout is mean
-  pooling is almost permutation-invariant, and for a 2.56 s activity window the *distribution*
-  of sensor values carries most of the class information, not their exact order. It is a
-  useful negative result: the textbook argument that PE is necessary assumes a task where
-  order matters.
+  CNN) buys ~1 point and roughly triples the training time, with an interval that includes
+  zero. The transformer does not lose to the CNN because it was too small.
+* **Heads are redundant here.** One head performs like four. This matches the near-uniform
+  attention measured in §8.6.
+* **Positional encoding did not help** (+2.0, not significant, 2/3 seeds). It is consistent
+  with the attention analysis: a model whose attention is near-uniform and whose readout is
+  mean pooling is almost permutation-invariant, and for a 2.56 s activity window the
+  *distribution* of sensor values carries most of the class signal. Useful negative result:
+  the textbook argument that PE is necessary assumes a task where order matters.
+* **The lecture's variants are equivalent to ours.** ReLU ≈ GELU (+0.07) and post-LN ≈ pre-LN
+  (−0.12), so defaulting to the modern choices did not flatter the model. (Post-LN happens to
+  have the smallest seed spread of all variants, 0.0095 vs 0.0128, though a slightly lower
+  mean — a nice detail to mention, not a claim to build on with n = 3.)
+* **Depth is the one structural knob that matters.** One layer is reliably too few, three
+  layers reliably (if marginally) better than two.
 
 #### Is the causal model's advantage the mask, or the objective?
 
 The causal + anytime model was the best transformer, but it differs from the bidirectional
-one in *two* ways. Running the missing cell (causal mask, loss only at the last position)
-separates them:
+one in *two* ways. The row "causal mask, loss at the last position only" separates them:
 
-| variant | test macro-F1 | paired Δ |
-|---|---|---|
-| bidirectional, mean-pool readout | 0.8773 ± 0.0128 | — |
-| causal mask, last-position readout | 0.8796 ± 0.0176 | **+0.2 ± 0.9** (nothing) |
-| causal mask + anytime loss | 0.9001 ± 0.0204 | **+2.0 ± 1.1** (positive in 3/3 seeds) |
+* causality alone: **+0.23 points [−0.46, +1.28]** — nothing;
+* the anytime objective on top of causality: **+2.28 points [+1.42, +2.85]** — the entire gain.
 
-So the gain comes from the **multi-position training objective**, not from causality. The
-mechanism is deep supervision: asking the classifier to be correct at 16, 32, … 128 samples
-keeps the representation at *every* position class-discriminative, instead of relying on one
+So the improvement comes from the **multi-position training objective**, not from the mask.
+The mechanism is deep supervision: asking the classifier to be correct at 16, 32, … 128 samples
+keeps the representation at *every* position class-discriminative instead of relying on one
 global summary at the end. The mask merely restricts what the model may see.
 
 ### 8.5 The leakage experiment was inconclusive (and that is worth reporting)
@@ -345,7 +408,9 @@ waist-mounted phone those two static postures differ mainly by small trunk-angle
 ### 8.8 Summary of what the results show
 
 1. **Accuracy.** At matched capacity, attention ties or slightly trails local convolution
-   (90.0 ± 2.0 vs 91.5 ± 1.1). No architectural knob we tried changes that.
+   (90.0 ± 2.0 vs 91.5 ± 1.1). No knob we tried closes that gap: 4× the parameters, one head
+   instead of four, and the lecture's ReLU/post-LN all land within noise. Only the anytime
+   objective (+2.3) and depth 3 (+0.7) move the transformer itself (§8.4).
 2. **Cost.** The transformer needs ~20× the training time for that result, and its accuracy
    varies twice as much across seeds.
 3. **Data.** The CNN is saturated at 296 windows; the transformer needs far more data than
@@ -372,7 +437,7 @@ graded in):
 | transformer, causal + anytime | 7–9 min | 13 |
 | logistic regression | 3 s | — |
 
-The full grid (`run_experiment.sh`, experiments E0–E6) takes roughly **6–9 hours** on CPU,
+The full grid (`run_experiment.sh`, experiments E0–E8) takes roughly **6–9 hours** on CPU,
 which is why every run is resumable and the results are shipped as JSON. A GPU
 (`--device cuda`, or `bash install.sh --cuda`) reduces transformer training by roughly an
 order of magnitude, but the CPU numbers above are the ones that matter for reproducing the
@@ -414,7 +479,22 @@ and configuration. All code was reviewed line by line and can be explained at th
 
 <!-- adjust this section to describe what you actually did -->
 
-## 12. References
+## 12. Building the report and the slides
+
+Both are LaTeX and need only `pdflatex` (part of TeX Live; no extra packages beyond the
+standard ones):
+
+```bash
+cd report  && pdflatex report.tex && pdflatex report.tex   # twice: cross-references
+cd slides  && pdflatex slides.tex
+```
+
+Before submitting, edit the three macros at the top of `report/report.tex`
+(`\studentname`, `\studentlogin`, `\variant`) and the two at the top of
+`slides/slides.tex`. The figures are pulled directly from `results/`, so re-running
+`src/evaluate.py` and rebuilding the report keeps text and figures consistent.
+
+## 13. References
 
 * Anguita, D., Ghio, A., Oneto, L., Parra, X., Reyes-Ortiz, J. L. *A Public Domain Dataset
   for Human Activity Recognition Using Smartphones.* ESANN 2013. UCI ML Repository ID 240.

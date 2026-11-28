@@ -268,10 +268,28 @@ class MultiHeadSelfAttention(nn.Module):
 # One transformer encoder block
 # --------------------------------------------------------------------------------------
 class EncoderBlock(nn.Module):
-    """Pre-LayerNorm transformer block:
+    """One transformer encoder block, with the two variants the SFC lecture mentions.
 
-        x = x + MultiHeadSelfAttention(LayerNorm(x))     <- mixes information between timesteps
-        x = x + FeedForward(LayerNorm(x))                <- transforms each timestep separately
+    The block always has the same four ingredients (lecture "Transformerový blok"):
+    multi-head self-attention, a position-wise feed-forward network, residual connections
+    (the "reziduální stream") and LayerNorm. What changes between variants is the ORDER of
+    normalisation and the activation inside the FFN.
+
+    norm="pre"  (modern default, used by our main model):
+        x = x + Dropout(Attention(LayerNorm(x)))      <- mixes information BETWEEN timesteps
+        x = x + Dropout(FFN(LayerNorm(x)))            <- transforms each timestep separately
+      The residual path is a clean identity, so gradients flow without any scaling. A final
+      LayerNorm is needed once, after the last block.
+
+    norm="post"  (the original 2017 paper; the lecture notes this as the variant
+                  "LN po Attention"):
+        x = LayerNorm(x + Dropout(Attention(x)))
+        x = LayerNorm(x + Dropout(FFN(x)))
+      No final LayerNorm is needed. Post-LN is more sensitive to the learning rate and
+      usually wants warm-up, but it is what the original architecture used, so we test it.
+
+    activation="relu"  -> max(0, x)      (what the lecture shows: "FFN 2 vrstvy s ReLU")
+    activation="gelu"  -> smooth ReLU    (what BERT/GPT use in practice)
 
     Two ideas worth remembering for the defence:
 
@@ -279,26 +297,39 @@ class EncoderBlock(nn.Module):
       to make, and the gradient can always flow straight through the "+" (d/dx of x+f(x)
       is 1 + f'(x), never zero). This is what makes stacking many blocks trainable at all.
 
-    * PRE-LN (normalise *before* the sub-layer) is the modern ordering; it keeps the
-      residual path completely clean and trains without learning-rate warm-up tricks.
-
     * ATTENTION vs FFN: attention is the only place where information moves between
       timesteps. The FFN is applied to each timestep independently (same weights for all
       positions), so it cannot mix time -- it only transforms features.
     """
 
-    def __init__(self, d_model: int, n_heads: int, d_ff: int, dropout: float = 0.1) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        n_heads: int,
+        d_ff: int,
+        dropout: float = 0.1,
+        activation: str = "gelu",
+        norm: str = "pre",
+    ) -> None:
         super().__init__()
+        if norm not in ("pre", "post"):
+            raise ValueError(f"unknown norm placement: {norm!r}")
+        if activation not in ("relu", "gelu"):
+            raise ValueError(f"unknown activation: {activation!r}")
+        self.norm = norm
+
+        # LayerNorm is created for both variants; only *where* it is applied differs.
         self.ln1 = nn.LayerNorm(d_model)
+        self.ln2 = nn.LayerNorm(d_model)
+
         self.attn = MultiHeadSelfAttention(d_model, n_heads, dropout=dropout)
         self.drop1 = nn.Dropout(dropout)
 
-        self.ln2 = nn.LayerNorm(d_model)
         # The position-wise MLP ("FFN" = feed-forward network). d_ff is typically 2x-4x
-        # d_model. GELU is the smooth activation used in BERT/GPT; ReLU works too.
+        # d_model. Two linear layers with one nonlinearity in between, as in the lecture.
         self.ffn = nn.Sequential(
             nn.Linear(d_model, d_ff),
-            nn.GELU(),
+            nn.GELU() if activation == "gelu" else nn.ReLU(),
             nn.Dropout(dropout),
             nn.Linear(d_ff, d_model),
         )
@@ -307,9 +338,17 @@ class EncoderBlock(nn.Module):
     def forward(
         self, x: torch.Tensor, mask: torch.Tensor | None
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        attn_out, weights = self.attn(self.ln1(x), mask=mask)
-        x = x + self.drop1(attn_out)          # residual connection #1
-        x = x + self.drop2(self.ffn(self.ln2(x)))   # residual connection #2
+        if self.norm == "pre":
+            # normalise the input of each sub-layer, then add the result to an untouched x
+            attn_out, weights = self.attn(self.ln1(x), mask=mask)
+            x = x + self.drop1(attn_out)                 # residual connection #1
+            x = x + self.drop2(self.ffn(self.ln2(x)))    # residual connection #2
+            return x, weights
+
+        # post-LN: normalise AFTER the residual addition
+        attn_out, weights = self.attn(x, mask=mask)
+        x = self.ln1(x + self.drop1(attn_out))
+        x = self.ln2(x + self.drop2(self.ffn(x)))
         return x, weights
 
 

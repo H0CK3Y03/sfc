@@ -6,5 +6,17 @@ __pycache__/
 data/raw/
 runs/
 results/
+presentations/
+lecture-mapping.md
 *.zip
 .DS_Store
+
+# LaTeX build artefacts (the PDFs themselves are kept)
+*.aux
+*.log
+*.out
+*.nav
+*.snm
+*.toc
+*.vrb
+*.synctex.gz

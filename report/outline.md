@@ -182,6 +182,12 @@ Slides (3–5):
 4. the two money figures (data efficiency, early classification);
 5. one honest limitation.
 
+Have `src/explain.py` open in a terminal during the defence: it prints one real window's
+path through the network (embedding → Q/K/V → softmax row → masked future → FFN → readout →
+probabilities) and is the fastest way to answer "show me what the model actually did" or
+"explain this number". `docs/lecture-mapping.md` lets you answer "where is slide 14
+implemented".
+
 Prepare to be asked, and be able to answer on paper:
 
 * write `softmax(QKᵀ/√d_k)V` and explain every symbol;

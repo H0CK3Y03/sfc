@@ -126,6 +126,13 @@ x = x + FeedForward(LayerNorm(x))              # transforms each timestep separa
 * **FFN** is an MLP applied identically to every timestep (`D → 2D → D` here; 4D is the
   usual choice). It cannot mix timesteps — that is attention's job alone. Mnemonic:
   *attention decides who to talk to, the FFN decides what to think about it.*
+* **Two variants exist for two ingredients, and both are implemented:**
+  the lecture shows the FFN with **ReLU**, while BERT/GPT use **GELU** (`--activation`);
+  and LayerNorm can go **before** the sub-layer (pre-LN, slides 10/12) or **after** the
+  residual addition (post-LN, slide 15). We default to GELU + pre-LN and run the lecture's
+  variants as an ablation (E8) rather than assuming which is better.
+  Consequence for parameter counts: post-LN ends every block with a LayerNorm, so it needs
+  no final LayerNorm and has exactly 2·D = 128 fewer parameters at D = 64.
 
 ### 2.6 Masking and why the causal variant enables early classification
 
@@ -215,6 +222,8 @@ limitations section.
 | E4 ablations | remove positional encoding; 1 head; depth 1; depth 3 | which component carries the performance? |
 | E5 early classification | prefix lengths 16…128 | accuracy per unit of sensor time |
 | E6 capacity | d_model 64 → 128 (266 k parameters) | is the gap a capacity artefact? |
+| E7 mask vs objective | causal mask without the anytime loss | does the causal model's gain come from the mask or from multi-position training? |
+| E8 lecture variants | FFN activation ReLU vs GELU; post-LN vs pre-LN | do the lecture's architectural choices change anything? |
 
 **Ablation logic** (worth one sentence in the report): an ablation removes exactly one
 mechanism and re-runs everything else unchanged, so the difference in the metric is
@@ -248,6 +257,25 @@ What to write: all deep models beat the classical reference, so the pipeline is 
 CNN and the best transformer are within one standard deviation; the cost difference (20×)
 is far larger than the accuracy difference.
 
+### 6.1b How to read every difference in this document (statistics)
+
+All comparisons are **paired by seed**: variant A and variant B were trained with the same
+seed on the same windows, so pairing removes the "this seed happened to be lucky" component
+of the variance. For each pair we report:
+
+* mean difference (A − B);
+* a 95 % **bootstrap interval** of that mean;
+* how many of the three seeds favour A;
+* the exact **sign-flip p-value**, with the honest caveat that three seeds cannot produce a
+  two-sided p below 0.25 (there are only 2³ = 8 sign patterns).
+
+Practical rule for the report: **if the interval crosses zero, call it "not distinguishable
+with three seeds"** — not "better", not "worse". This is why most of our ablations are
+described as within noise, while the CNN-vs-transformer gap at equal data is not.
+
+The numbers live in `results/stats.json`; the table in `results/results.md` prints
+`Δ vs CNN [95% CI]` and the seed win count for every row.
+
 ### 6.2 Data efficiency (the money plot)
 
 | fraction | windows | CNN | transformer |
@@ -275,32 +303,40 @@ is far larger than the accuracy difference.
 it to a truncated CNN as if the conditions were the same — say that the CNN is
 out-of-distribution when truncated and would need retraining per latency.
 
-### 6.4 Ablations and capacity: the gap is not any single missing component
+### 6.4 Ablations and capacity: what actually matters
 
-| variation | test macro-F1 | Δ vs baseline | significant? |
+All rows compared with the default transformer, paired by seed; interval = 95 % bootstrap CI
+(`results/ablations.md`).
+
+| variation | test macro-F1 | Δ vs default [95% CI] | win |
 |---|---|---|---|
-| baseline (bidirectional, 4 heads, depth 2, 64 wide) | 0.8773 ± 0.0128 | — | — |
-| no positional encoding | 0.8972 ± 0.0138 | +2.0 | no (paired sd 2.5) |
-| 1 head instead of 4 | 0.8737 ± 0.0169 | −0.4 | no |
-| depth 1 | 0.8665 ± 0.0127 | −1.1 | borderline |
-| depth 3 | 0.8847 ± 0.0102 | +0.7 | no |
-| **d_model 128, 8 heads, 266 k params (4×)** | 0.8863 ± 0.0154 | +0.9 | no |
+| causal + anytime loss | 0.9001 ± 0.0204 | +0.0228 [+0.0142, +0.0285] | 3/3 |
+| no positional encoding | 0.8972 ± 0.0138 | +0.0199 [−0.0045, +0.0450] | 2/3 |
+| d_model 128, 8 heads (4× params) | 0.8863 ± 0.0154 | +0.0090 [−0.0143, +0.0366] | 2/3 |
+| depth 3 | 0.8847 ± 0.0102 | +0.0074 [+0.0036, +0.0104] | 3/3 |
+| causal mask only | 0.8796 ± 0.0176 | +0.0023 [−0.0046, +0.0128] | 1/3 |
+| ReLU instead of GELU | 0.8780 ± 0.0152 | +0.0007 [−0.0053, +0.0082] | 1/3 |
+| **default** | 0.8773 ± 0.0128 | — | — |
+| post-LN instead of pre-LN | 0.8761 ± 0.0095 | −0.0012 [−0.0130, +0.0081] | 2/3 |
+| 1 head instead of 4 | 0.8737 ± 0.0169 | −0.0036 [−0.0179, +0.0072] | 1/3 |
+| depth 1 | 0.8665 ± 0.0127 | −0.0108 [−0.0241, −0.0026] | 0/3 |
 
-Three report-worthy conclusions:
+**What the report should say.** Only three intervals exclude zero, and all three are about
+capacity/depth or the training objective:
 
-1. **Not capacity.** Quadrupling the parameters (to 5× the CNN's) gains ~1 point and triples
-   training time. This kills the "your transformer was too small" objection.
-2. **Heads and depth barely matter.** One head is as good as four (Δ = −0.4); depth 3 adds
-   +0.7. The heads are redundant in this regime — consistent with the near-uniform attention
-   measured in §6.6.
-3. **Positional encoding did not help; it may have hurt.** The +2-point gain without PE is
-   not significant with n = 3, so phrase it as *"no evidence that positional encoding is
-   necessary for this task, and a weak indication that it is harmful"*. Mechanism: the model
-   ends up nearly permutation-invariant (uniform attention + mean pooling), and for a 2.56 s
-   activity window the *distribution* of sensor values carries most of the class signal.
-   This is a genuinely interesting negative result: the standard "PE is necessary" argument
-   assumes order matters, which is true for language and not obviously true for
-   window-level activity recognition.
+1. **Not capacity.** 4× parameters → +0.9 points, interval includes zero, ~3× the training
+   time. This kills "your transformer was too small".
+2. **Heads are redundant.** One head ≈ four heads. Consistent with near-uniform attention
+   (§6.6): if the head does not select, extra heads cannot help.
+3. **Positional encoding is not necessary here** (+2.0, n.s.). Explain with the mechanism:
+   the model is nearly permutation-invariant, and a 2.56 s activity window is
+   distribution-dominated rather than order-dominated. Phrase carefully: *no evidence that it
+   is needed, weak evidence that it costs* — not "PE is bad".
+4. **The lecture's architectural variants are equivalent to ours.** ReLU ≈ GELU and
+   post-LN ≈ pre-LN, so our defaults did not flatter the model. Nice detail: post-LN has the
+   smallest seed spread (0.0095 vs 0.0128) but a slightly lower mean.
+5. **Depth is the one structural knob that matters.** 1 layer is reliably too few (−1.1),
+   3 layers reliably a bit better (+0.7).
 
 #### 6.4b Mask or objective? (the one clean gain the transformer has)
 

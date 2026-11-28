@@ -31,7 +31,7 @@ transformer implemented by hand and compared against three baselines.
 | verification of correctness | 8 tests, incl. numerical equality with PyTorch |
 | input data and parameters can be set/loaded | `src/train.py --help` (25 parameters) |
 | progress/results displayed clearly | `results/*.png`, `runs/*.json`, console summary |
-| step-by-step inspection of the algorithm | attention maps (`src/visualize.py`), `src/attention.py` shapes demo |
+| step-by-step inspection of the algorithm | `src/explain.py` (prints every intermediate for one window), attention maps (`src/visualize.py`), `describe_shapes()` |
 | change of important parameters | `--d-model --n-heads --depth --mask --pos-encoding --frac ...` |
 | convergence observable | `fig_training_curves`, per-epoch history in every JSON |
 | repetition with different initial conditions | 5 seeds (E1), 3 seeds (E2–E5), mean ± std |
@@ -56,6 +56,8 @@ transformer implemented by hand and compared against three baselines.
 | stochastic methods: not just the best run | mean ± std over 5 seeds in `results/results.md` |
 | roughly fair comparison | same windows, same optimiser budget, same metrics, similar parameter counts (68 k / 54 k / 54 k) |
 | important experiment parameters stated | every JSON contains the full config; `README.md` §4 |
+| statistical treatment of stochastic results | paired bootstrap interval + exact sign-flip test (`utils.paired_stats`, `results/stats.json`); the limitation of n = 3 is stated |
+| alignment with the course lectures | `docs/lecture-mapping.md` maps every lecture slide to the code; the two lecture variants (ReLU, post-LN) are implemented and ablated |
 | discussion of limitations | `README.md` §10, `report/outline.md` §7 |
 | not merely "a library called on standard data" | own attention, own experiment design, ablation of PE / heads / depth, leakage study |
 
@@ -67,19 +69,23 @@ transformer implemented by hand and compared against three baselines.
 | configuration files | ✅ `requirements.txt`, JSON run configs |
 | install + run scripts | ✅ `install.sh`, `run_demo.sh`, `run_experiment.sh` |
 | README with exact steps | ✅ |
-| technical report PDF, 4–6 pages | ⬜ outline ready in `report/outline.md`, PDF to be written |
+| technical report PDF, 4–6 pages | ✅ `report/report.pdf` (6 pages, main text ~4.5 before references; source `report.tex`) |
 | name `5-<login>.zip` | ✅ `make_submission.sh <login>` |
 | no oversized data/models in the archive | ✅ exclusions in `make_submission.sh` |
 | trained model, if training is long | ✅ `models/har_causal_transformer.pt` + the exact command in `models/README.md` |
-| oral defence, 3–5 slides | ⬜ plan in `report/outline.md` |
-| statement about generative-AI use | ⬜ template in `report/outline.md` |
+| presentation, 3–5 slides | ✅ `slides/slides.pdf` (title + 4 content slides; source `slides.tex`) |
+| oral defence | ⬜ yours: rehearse with `src/explain.py` open and the question list in `report/outline.md` |
+| statement about generative-AI use | ✅ in `report/report.pdf` §*Use of generative AI* and in the README |
 
 ## Still to do before submission
 
-1. ~~Run the full grid~~ — done: 47 runs in `runs/main/` (E0–E6, 3 seeds; E7 = causal mask
-   without the anytime loss). Re-run with `bash run_experiment.sh` only if you add seeds.
-2. Write `report/report.pdf` following `report/outline.md`; the numbers and the
-   interpretation are already drafted in `report/theory-notes.md` §6–§7.
-3. Add the AI-use paragraph and your name/login to the report header.
-4. Make the slides (3–5) and rehearse the 3-minute talk.
-5. `bash make_submission.sh <login>` and check the archive listing.
+1. ~~Run the full grid~~ — done: **65 runs** in `runs/main/` (E0–E8, 3 seeds: headline, data
+   efficiency, leakage, ablations, capacity, mask-vs-objective, ReLU/post-LN). Re-run with
+   `bash run_experiment.sh` only if you add seeds.
+2. **Put your name and login** in `report/report.tex` and `slides/slides.tex`, then rebuild
+   both PDFs (see README §12).
+3. Read the report critically and adjust it to your own voice — you must be able to defend
+   every sentence.
+4. Rehearse the 3-minute talk; the question list is in `report/outline.md`.
+5. `bash make_submission.sh <login>` and check the archive listing (it must contain
+   `report/report.pdf`).

@@ -19,13 +19,13 @@ if [ ! -x "$PY" ]; then
 fi
 
 echo "=============================================================="
-echo " 1/3  correctness tests of the hand-written attention"
+echo " 1/4  correctness tests of the hand-written attention"
 echo "=============================================================="
 "$PY" tests/test_attention.py
 
 echo
 echo "=============================================================="
-echo " 2/3  training: causal transformer, 3 epochs, 20 % of the data"
+echo " 2/4  training: causal transformer, 3 epochs, 20 % of the data"
 echo "=============================================================="
 "$PY" src/train.py \
   --model transformer --mask causal --anytime-loss \
@@ -33,10 +33,16 @@ echo "=============================================================="
 
 echo
 echo "=============================================================="
-echo " 3/3  attention figures from the checkpoint"
+echo " 3/4  attention figures from the checkpoint"
 echo "=============================================================="
 CKPT=$(ls runs/demo/ckpt/*.pt | head -n 1)
 "$PY" src/visualize.py --ckpt "$CKPT" --out results/demo
+
+echo
+echo "=============================================================="
+echo " 4/4  step-by-step forward pass for one window"
+echo "=============================================================="
+"$PY" src/explain.py --ckpt "$CKPT" --class SITTING --out results/demo
 
 echo
 echo "Open results/demo/fig_attention_maps.png and fig_attention_lags.png."

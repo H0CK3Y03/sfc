@@ -68,6 +68,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--d-ff", type=int, default=None, help="FFN width (default 2*d_model)")
     p.add_argument("--mask", default="none", choices=["none", "causal"])
     p.add_argument("--pos-encoding", default="sin", choices=["sin", "learned", "none"])
+    p.add_argument("--activation", default="gelu", choices=["gelu", "relu"],
+                   help="FFN activation; the SFC lecture shows ReLU, BERT/GPT use GELU")
+    p.add_argument("--norm", default="pre", choices=["pre", "post"],
+                   help="LayerNorm placement: 'pre' (modern) or 'post' (original paper)")
     p.add_argument("--anytime-loss", action="store_true",
                    help="causal only: also compute the loss at intermediate readout positions")
 
@@ -106,6 +110,8 @@ def build_config(args: argparse.Namespace) -> dict:
         "d_ff": args.d_ff,
         "mask": args.mask if args.model == "transformer" else "none",
         "pos_encoding": args.pos_encoding if args.model == "transformer" else "none",
+        "activation": args.activation if args.model == "transformer" else "none",
+        "norm": args.norm if args.model == "transformer" else "none",
         "anytime_loss": bool(args.anytime_loss and args.model == "transformer"
                              and args.mask == "causal"),
         "gru_hidden": args.gru_hidden,

@@ -86,6 +86,16 @@ for s in $SEEDS3; do
 done
 
 # --------------------------------------------------------------------------------------
+banner "E8  lecture variants: ReLU vs GELU, and pre-LN vs post-LN"
+# The SFC lecture presents the FFN with ReLU and notes both LayerNorm placements
+# (pre-LN on slides 10/12, post-LN on slide 15). These two runs check that the choice
+# does not change the conclusion.
+for s in $SEEDS3; do
+  run --model transformer --mask none --activation relu --seed "$s"
+  run --model transformer --mask none --norm post       --seed "$s"
+done
+
+# --------------------------------------------------------------------------------------
 banner "E7  mask vs objective: is the causal model's gain from the mask or the anytime loss?"
 # Compare with E1's causal+anytime run: same mask, without the multi-position loss.
 for s in $SEEDS3; do

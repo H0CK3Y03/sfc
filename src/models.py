@@ -76,10 +76,13 @@ class TransformerClassifier(nn.Module):
         max_len: int = 128,
         n_channels: int = N_CHANNELS,
         n_classes: int = N_CLASSES,
+        activation: str = "gelu",
+        norm: str = "pre",
     ) -> None:
         super().__init__()
         self.mask_mode = mask_mode
         self.max_len = max_len
+        self.norm = norm
         d_ff = d_ff if d_ff is not None else 2 * d_model
 
         # "Patch/token embedding": a per-timestep linear projection. One timestep of nine
@@ -89,9 +92,15 @@ class TransformerClassifier(nn.Module):
         self.drop = nn.Dropout(dropout)
 
         self.blocks = nn.ModuleList(
-            [EncoderBlock(d_model, n_heads, d_ff, dropout) for _ in range(depth)]
+            [EncoderBlock(d_model, n_heads, d_ff, dropout,
+                          activation=activation, norm=norm)
+             for _ in range(depth)]
         )
-        self.ln_final = nn.LayerNorm(d_model)     # customary with pre-LN blocks
+        # With pre-LN the residual stream is never normalised inside the blocks, so one
+        # final LayerNorm is needed before pooling. With post-LN every block already ends
+        # with a LayerNorm, so adding another would be redundant (and would change the
+        # parameter count of the two variants for no reason).
+        self.ln_final = nn.LayerNorm(d_model) if norm == "pre" else nn.Identity()
         self.head = nn.Linear(d_model, n_classes)
 
     # -- internals -----------------------------------------------------------------
@@ -360,6 +369,8 @@ def build_model(name: str, cfg: dict) -> nn.Module | SummaryLogReg | MajorityBas
             mask_mode=cfg["mask"],
             pos_mode=cfg["pos_encoding"],
             max_len=cfg.get("max_len", 128),
+            activation=cfg.get("activation", "gelu"),
+            norm=cfg.get("norm", "pre"),
         )
     if name == "cnn":
         return CNN1D(dropout=cfg["dropout"])

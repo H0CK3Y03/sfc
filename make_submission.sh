@@ -12,6 +12,10 @@
 # results/ IS included (1.9 MB): tables and figures are the evidence the report refers to, and
 # they let the reader check the numbers without re-running a 6-hour grid.
 #
+# presentations/ is EXCLUDED on purpose: those are the course's own lecture PDFs (35 MB of
+# third-party material), not the student's work. assignment.txt is excluded for the same
+# reason. Both stay in the working directory, they just do not belong in the submission.
+#
 # Usage:
 #   bash make_submission.sh xlogin00
 #   VARIANT=5 bash make_submission.sh xlogin00
@@ -41,8 +45,11 @@ zip -r -9 "$NAME" . \
   -x ".venv/*" \
   -x "runs/*" \
   -x "data/raw/*" \
+  -x "presentations/*" \
+  -x "assignment.txt" \
   -x "**/__pycache__/*" \
   -x "*.pyc" \
+  -x "*.aux" -x "*.log" -x "*.out" -x "*.nav" -x "*.snm" -x "*.toc" -x "*.vrb" \
   -x "*.zip" \
   -x ".git/*" \
   > /dev/null

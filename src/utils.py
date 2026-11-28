@@ -110,6 +110,12 @@ def run_id_from(cfg: dict) -> str:
             f"d{cfg['depth']}",
             f"dm{cfg['d_model']}",
         ]
+        # Non-default architecture variants get a tag, so that old result files (created
+        # before these options existed) keep their original names and stay comparable.
+        if cfg.get("activation", "gelu") != "gelu":
+            parts.append(f"act-{cfg['activation']}")
+        if cfg.get("norm", "pre") != "pre":
+            parts.append(f"ln-{cfg['norm']}")
         if cfg.get("anytime_loss"):
             parts.append("anytime")
     elif cfg["model"] == "gru":
@@ -129,6 +135,56 @@ def save_json(path: str | Path, obj: dict) -> None:
 
 def load_json(path: str | Path) -> dict:
     return json.loads(Path(path).read_text())
+
+
+def paired_stats(a: list[float], b: list[float], n_boot: int = 10000,
+                 seed: int = 0) -> dict:
+    """Paired comparison of two variants, matched seed by seed.
+
+    a, b: the same metric for the same seeds, e.g. macro-F1 of variant A and B on seeds
+    0,1,2. Returns:
+
+        mean_diff   mean(a - b)
+        ci_low/high 95 % bootstrap interval of the mean difference
+        n_better    how many seeds favour a
+        p_signflip  exact two-sided sign-flip (permutation) p-value
+
+    WHY THIS AND NOT A t-TEST: with 3 seeds the normal approximation behind a t-test is
+    meaningless. The sign-flip test enumerates all 2^n ways of assigning the signs of the
+    differences; it is exact for any n. With n = 3 its smallest attainable two-sided
+    p-value is 0.25, i.e. three seeds *cannot* establish a small effect. We report the
+    number so that the word "significant" is only used when it is justified.
+    """
+    import itertools
+
+    if len(a) != len(b) or len(a) < 2:
+        return {}
+    diffs = np.asarray(a, dtype=float) - np.asarray(b, dtype=float)
+    n = len(diffs)
+    mean_diff = float(diffs.mean())
+
+    rng = np.random.default_rng(seed)
+    boot = np.array([rng.choice(diffs, size=n, replace=True).mean()
+                     for _ in range(n_boot)])
+    ci_low, ci_high = (float(np.percentile(boot, 2.5)),
+                       float(np.percentile(boot, 97.5)))
+
+    # exact sign-flip test
+    observed = abs(mean_diff)
+    extreme = 0
+    for signs in itertools.product((1, -1), repeat=n):
+        if abs(np.mean(np.asarray(signs) * diffs)) >= observed - 1e-12:
+            extreme += 1
+    p = extreme / (2 ** n)
+
+    return {
+        "mean_diff": mean_diff,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "n_better": int((diffs > 0).sum()),
+        "n": n,
+        "p_signflip": float(p),
+    }
 
 
 class Timer:

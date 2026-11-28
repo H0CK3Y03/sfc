@@ -260,6 +260,69 @@ def test_causal_model_prefix_is_exact() -> None:
 
 
 # --------------------------------------------------------------------------------------
+# 9. The two variants the lecture presents (ReLU, post-LN) also behave correctly
+# --------------------------------------------------------------------------------------
+def test_lecture_variants() -> None:
+    """The block must work with ReLU instead of GELU and with post-LN instead of pre-LN.
+
+    The SFC lecture shows the FFN with ReLU (not GELU) and discusses both LayerNorm
+    placements. These are exposed as --activation and --norm; this test makes sure the
+    causal-prefix guarantee survives the change (post-LN still normalises per position,
+    so it cannot leak future information).
+    """
+    torch.manual_seed(7)
+    for norm in ("pre", "post"):
+        for act in ("relu", "gelu"):
+            model = TransformerClassifier(d_model=16, n_heads=4, depth=2, dropout=0.0,
+                                          mask_mode="causal", pos_mode="sin", max_len=32,
+                                          activation=act, norm=norm)
+            model.eval()
+            x = torch.randn(2, 32, 9)
+            x_pert = x.clone()
+            x_pert[:, 16:] = torch.randn(2, 16, 9)
+            with torch.no_grad():
+                a = model.forward_prefix(x, 16)
+                b = model.forward_prefix(x_pert, 16)
+            assert a.shape == (2, 6)
+            assert torch.allclose(a, b, atol=1e-6), f"prefix leaks future ({norm}, {act})"
+
+
+def test_post_ln_has_no_final_norm() -> None:
+    """Post-LN blocks end with LayerNorm, so there is no extra final LayerNorm.
+
+    This is why the two variants differ by 128 parameters (one LayerNorm on d_model=64).
+    """
+    pre = TransformerClassifier(d_model=64, n_heads=4, depth=2, norm="pre")
+    post = TransformerClassifier(d_model=64, n_heads=4, depth=2, norm="post")
+    assert pre.count_params() - post.count_params() == 2 * 64
+
+
+# --------------------------------------------------------------------------------------
+# 10. The paired statistics used in the report
+# --------------------------------------------------------------------------------------
+def test_paired_stats() -> None:
+    """Paired comparison must report a zero-crossing interval when the effect is not real.
+
+    With three seeds the exact sign-flip test cannot go below p = 0.25 (2 of 8 sign
+    patterns). The report relies on this: it is the reason differences are described as
+    "within noise" rather than "significant".
+    """
+    from utils import paired_stats
+
+    a = [0.90, 0.91, 0.92]
+    b = [0.87, 0.88, 0.89]
+    s = paired_stats(a, b)
+    assert abs(s["mean_diff"] - 0.03) < 1e-9
+    assert s["n_better"] == 3
+    assert abs(s["p_signflip"] - 0.25) < 1e-9      # smallest attainable with n = 3
+    assert s["ci_low"] > 0                         # consistently positive
+
+    noisy = paired_stats([0.90, 0.80, 0.91], [0.87, 0.88, 0.89])
+    assert noisy["ci_low"] < 0 < noisy["ci_high"], "interval must cross zero for a noisy effect"
+    assert noisy["p_signflip"] > 0.25
+
+
+# --------------------------------------------------------------------------------------
 # Plain-python runner (no pytest required)
 # --------------------------------------------------------------------------------------
 def main() -> int:
