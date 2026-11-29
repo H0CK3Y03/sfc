@@ -3,7 +3,7 @@
 # run_demo.sh -- the short "does it work" run required by the assignment.
 #
 # It takes about two minutes on a CPU and does three things:
-#   1. verifies the implementation (27 tests),
+#   1. verifies the implementation (31 tests),
 #   2. trains a small causal transformer for a few epochs on 20 % of the data,
 #   3. draws the attention figures from the resulting checkpoint.
 #
@@ -37,7 +37,7 @@ echo
 echo "=============================================================="
 echo " 3/4  attention figures from the checkpoint"
 echo "=============================================================="
-CKPT=$(ls runs/demo/ckpt/*.pt | head -n 1)
+CKPT=$(ls -t runs/demo/ckpt/*.pt | head -n 1)   # newest, in case old ones linger
 "$PY" src/visualize.py --ckpt "$CKPT" --out results/demo
 
 echo

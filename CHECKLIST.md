@@ -28,7 +28,7 @@ transformer implemented by hand and compared against three baselines.
 | program is functional and runnable | `install.sh`, `run_demo.sh` |
 | own implementation of the studied mechanism | `src/attention.py`, ~40 lines of real code |
 | existing implementation used only as reference, and marked | `torch.nn.MultiheadAttention` in `tests/test_attention.py` only |
-| verification of correctness | 27 tests, incl. numerical equality with PyTorch, the scaler-order regression and input validation |
+| verification of correctness | 31 tests, incl. numerical equality with PyTorch, the scaler-order regression and input validation |
 | input data and parameters can be set/loaded | `src/train.py --help` (25 parameters) |
 | progress/results displayed clearly | `results/*.png`, `runs/*.json`, console summary |
 | step-by-step inspection of the algorithm | `src/explain.py` (prints the key intermediates for one window), attention maps (`src/visualize.py`), `describe_shapes()` |

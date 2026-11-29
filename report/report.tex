@@ -49,8 +49,8 @@ experiment explains the result: the CNN is saturated with 296 training windows w
 transformer improves monotonically with data and is still behind. Nearly five times the CNN's
 parameters, one head instead of four, removal of the positional encoding, and the lecture's
 ReLU/post-LN variants all fall within seed noise; only depth and a multi-position training
-objective move the transformer. The one clear advantage is an exact accuracy--latency curve obtained from a
-single causal model (mean $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data over three seeds).
+objective move the transformer. The one clear advantage is an exact curve of accuracy against the
+sensor-observation budget (no wall-clock benchmarking) obtained from a single causal model (mean $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data over three seeds).
 \end{abstract}
 
 \section{Problem and goal}
@@ -157,7 +157,7 @@ The whole mechanism is written by hand in \texttt{src/attention.py}: projection,
 splitting, scaling, masking, softmax, weighted summation, head concatenation and output
 projection, about 40 lines of code. \texttt{torch.nn.MultiheadAttention} is used \emph{only}
 in a test, where our weights are copied into it and the outputs are compared (maximum
-absolute difference below $10^{-5}$). Twenty-seven tests cover numerical equivalence, causality
+absolute difference below $10^{-5}$). Thirty-one tests cover numerical equivalence, causality
 (changing future samples must not change earlier outputs), row normalisation, the
 scaling-vs-saturation effect, positional-encoding uniqueness (including the cosine-only
 ablation), gradient flow, permutation equivariance, the prefix identity at model level, the
@@ -368,8 +368,8 @@ distribution-dominated rather than order-dominated. A convolution, by contrast, 
 locality and translation invariance for free and is saturated with 296 windows. The
 transformer's flexibility is real but is not converted into accuracy at this dataset size.
 The causal variant, constrained to the past and trained at several readout positions,
-regularised better and produced the latency curve, which is the property a wearable
-application would actually value.
+regularised better and produced the observation-budget curve, which is the property a
+wearable application would actually value.
 
 This is in line with reports that attention does not automatically beat simpler models on
 time series~\cite{zeng}. The claim is deliberately narrow: one dataset, one sensor placement, one sampling rate, three
@@ -377,8 +377,9 @@ seeds, models of 34--266 thousand parameters, no augmentation and no pre-trainin
 here implies that transformers are worse than CNNs in general. A larger augmented dataset
 (the monotone trend suggests the transformer would improve) and a hybrid with a convolutional
 stem feeding attention over patches are the natural continuations. The validation lens is
-also soft: validation macro-F1 exceeds test F1 by six to ten points for every model, because
-the four validation volunteers are easier than the nine test volunteers, so early stopping is
+also soft: validation macro-F1 exceeds test F1 by 6.8--8.3 points for the four neural models
+(5.2 for logistic regression, 0.5 for the majority baseline), because the four validation
+volunteers are easier than the nine test volunteers, so early stopping is
 noisier than the test numbers suggest; a five-fold subject-wise cross-validation would fix
 that.
 
@@ -389,7 +390,7 @@ data. It does not: it matches the CNN at roughly twenty times the cost, and neit
 times the CNN's parameters nor any architectural variant changes that, because the dataset is too small
 for attention to learn the temporal structure that convolution gets for free. The only
 gain that is consistent across seeds is the anytime objective, which turns a causal
-transformer into an exact accuracy--latency curve from a single model.
+transformer into an exact accuracy-versus-observation-budget curve from a single model.
 
 \section*{Use of generative AI}
 

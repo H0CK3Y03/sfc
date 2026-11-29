@@ -263,26 +263,40 @@ def paired_stats(a: list[float], b: list[float], n_boot: int = 10000,
     }
 
 
-def load_checkpoint(path: str | Path, map_location: str = "cpu") -> dict:
-    """Load a checkpoint, preferring torch's safe `weights_only=True` path.
+def load_checkpoint(path: str | Path, map_location: str = "cpu",
+                    allow_legacy: bool = False) -> dict:
+    """Load a checkpoint, safe by default.
 
-    The state dict, config and scaler statistics are plain tensors/numbers, so the safe
-    loader accepts them. Checkpoints written before the scaler was stored as lists contain
-    numpy arrays, which `weights_only=True` refuses; those files are produced by this project,
-    so a fallback is acceptable, but it says so explicitly.
+    `weights_only=True` is PyTorch's safe deserialisation path: it refuses any pickle that
+    references an arbitrary global. Checkpoints written by this project now store the scaler
+    statistics as plain lists, so they load through it.
+
+    Older checkpoints stored numpy arrays, which the safe loader rejects. That is the ONLY
+    case in which unsafe loading is ever needed, and it must not be triggered automatically
+    by the text of an exception: a malicious file could produce a message containing
+    "numpy" too. The caller has to opt in explicitly (CLI: --allow-legacy-checkpoint), and
+    the opt-in is printed so it is never silent.
     """
     try:
         return torch.load(path, map_location=map_location, weights_only=True)
+    except OSError:
+        # EVERY filesystem-level failure belongs to the caller, not to the checkpoint format:
+        # missing file, permission denied, a directory instead of a file, or a path like
+        # /dev/null/child.pt (NotADirectoryError). None of these says anything about the
+        # pickle, so they are re-raised unchanged instead of being wrapped in the
+        # "invalid or legacy checkpoint" message.
+        raise
     except Exception as exc:                # noqa: BLE001
-        # Only the known legacy format (numpy arrays for mean/std, written before the scaler
-        # was stored as lists) may take the unsafe path. Anything else -- a corrupted file, a
-        # pickle that references an unexpected global -- is re-raised instead of being loaded
-        # with arbitrary-code execution enabled.
-        if "numpy" not in str(exc).lower():
-            raise
-        print(f"[checkpoint] {Path(path).name}: legacy checkpoint (numpy scaler statistics); "
-              f"falling back to weights_only=False -- only do this for files you trust")
-        return torch.load(path, map_location=map_location, weights_only=False)
+        if allow_legacy:
+            print(f"[checkpoint] loading {Path(path).name} with weights_only=False because "
+                  f"--allow-legacy-checkpoint was given; only do this for trusted files")
+            return torch.load(path, map_location=map_location, weights_only=False)
+        raise RuntimeError(
+            f"{Path(path).name} cannot be loaded with weights_only=True (the safe default): "
+            f"{type(exc).__name__}. Either the file is not a valid checkpoint, or it predates "
+            f"the list-based scaler format written by this project. If you trust it, re-run "
+            f"with --allow-legacy-checkpoint; otherwise regenerate it."
+        ) from exc
 
 
 class Timer:
@@ -293,6 +307,8 @@ class Timer:
         self._t0 = time.perf_counter()
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *_exc_info):
+        # The three exception arguments are part of the context-manager protocol; they are
+        # unused here because the timer never suppresses an exception (returns False).
         self.seconds = time.perf_counter() - self._t0
         return False

@@ -30,12 +30,18 @@ python src/visualize.py --ckpt models/har_causal_transformer.pt --out results
 
 # or load it in Python
 import sys; sys.path.insert(0, "src")
-import torch, models as M
-ckpt = torch.load("models/har_causal_transformer.pt", weights_only=False)
+import models as M
+from utils import load_checkpoint
+
+ckpt = load_checkpoint("models/har_causal_transformer.pt")   # safe loader (weights_only=True)
 model = M.build_model("transformer", ckpt["config"])
 model.load_state_dict(ckpt["state_dict"])
 model.eval()
 ```
 
-The checkpoint stores the full configuration and the standardisation statistics, so it is
-self-contained: no other file is needed to run it.
+The checkpoint carries its full configuration and the standardisation statistics, so no
+separate metadata file is needed. Running it still requires this repository's code
+(`src/models.py`, `src/utils.py`), the dependencies from `requirements.txt`, and the dataset,
+which `data/download.py` fetches (the windows are needed to produce an input). Use
+`utils.load_checkpoint`, not `torch.load(..., weights_only=False)`: the safe loader is enough
+for this file, and the unsafe path is only for old, trusted checkpoints via an explicit opt-in.

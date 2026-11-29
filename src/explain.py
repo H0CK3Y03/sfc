@@ -1,5 +1,5 @@
 """
-inspect.py -- walk ONE window through the trained network, step by step.
+explain.py -- walk ONE window through the trained network, step by step.
 
 WHY THIS FILE EXISTS
 --------------------
@@ -18,15 +18,17 @@ For every step it prints the shape and a few actual numbers, so the numbers on s
 traced back to the formula in the report.
 
 Usage:
-    .venv/bin/python src/inspect.py                          # default checkpoint, first class
-    .venv/bin/python src/inspect.py --class SITTING --head 1
-    .venv/bin/python src/inspect.py --ckpt runs/main/ckpt/<file>.pt --timestep 100
+    .venv/bin/python src/explain.py                       # default checkpoint, first test window
+    .venv/bin/python src/explain.py --class SITTING --head 1
+    .venv/bin/python src/explain.py --ckpt runs/main/ckpt/<file>.pt --index 3
+    .venv/bin/python src/explain.py --ckpt <legacy>.pt --allow-legacy-checkpoint
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -44,16 +46,31 @@ from utils import CLASS_NAMES
 def pick_window(x: np.ndarray, y: np.ndarray, class_name: str | None, index: int):
     """Return one standardised test window and its true label.
 
-    --class WALKING picks the first test window of that class; otherwise window `index`
-    of the test set is used. Using a real test window (not a random tensor) keeps the
-    numbers interpretable.
+    --class WALKING picks the `index`-th test window of that class; otherwise window `index`
+    of the whole test set is used. Using a real test window (not a random tensor) keeps the
+    numbers interpretable. Indices are validated: a negative index would silently select
+    from the end, and an index past the end raised a bare IndexError.
     """
     if class_name:
         cls = CLASS_NAMES.index(class_name)
-        idx = int(np.flatnonzero(y == cls)[index])
+        matches = np.flatnonzero(y == cls)
+        if len(matches) == 0:
+            raise ValueError(f"no test window of class {class_name}")
+        if not (0 <= index < len(matches)):
+            raise ValueError(f"--index must be in [0, {len(matches) - 1}] for class "
+                             f"{class_name} ({len(matches)} windows), got {index}")
+        idx = int(matches[index])
     else:
+        if not (0 <= index < len(x)):
+            raise ValueError(f"--index must be in [0, {len(x) - 1}], got {index}")
         idx = index
     return x[idx], int(y[idx]), idx
+
+
+def validate_head(head: int, n_heads: int) -> None:
+    """Reject a head index outside the model instead of silently plotting nothing."""
+    if not (0 <= head < n_heads):
+        raise ValueError(f"--head must be in [0, {n_heads - 1}], got {head}")
 
 
 @torch.no_grad()
@@ -96,7 +113,10 @@ def step_through(model, window: np.ndarray, head: int = 0) -> dict:
     scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(dk)   # (1, H, T, T)
     mask = build_mask(T, model.mask_mode, x.device)
     if mask is not None:
-        scores = scores.masked_fill(~mask, -1e9)
+        # same rule as src/attention.py: dtype-safe fill, and never a fully masked row
+        if not bool(mask.any(dim=-1).all()):
+            raise ValueError("attention mask leaves a query with no allowed key")
+        scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
     weights = torch.softmax(scores, dim=-1)
     out["scores"], out["weights"] = scores, weights
 
@@ -175,12 +195,14 @@ def print_report(model, out: dict, true_label: int, head: int) -> None:
     print("\n[3] ATTENTION (layer 1)")
     q, k, weights = out["q"], out["k"], out["weights"]
     print(f"    Q, K, V per head: q{tuple(q.shape)} k{tuple(k.shape)} v{tuple(out['v'].shape)}")
-    print(f"    q for head {head}, timestep 0: {show(q[0, head, 0])}")
+    # Display heads from 1 (as the figure does) but keep the zero-based CLI index visible
+    # once, so console and figure can be reconciled at a glance.
+    print(f"    q for head {head + 1} (CLI index {head}), timestep 0: {show(q[0, head, 0])}")
 
     t_last = weights.size(-1) - 1
     row = weights[0, head, t_last]
     top = torch.topk(row, 5)
-    print(f"    softmax row of the LAST query (head {head}) sums to {row.sum():.6f}")
+    print(f"    softmax row of the LAST query (head {head + 1}) sums to {row.sum():.6f}")
     print("      top-5 attended keys: " + ", ".join(
         f"t={int(i)} ({float(p):.3f})" for p, i in zip(top.values, top.indices)))
     if model.mask_mode == "causal":
@@ -265,11 +287,15 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ckpt", default="models/har_causal_transformer.pt")
     ap.add_argument("--class", dest="class_name", default=None, choices=CLASS_NAMES,
-                    help="inspect the first test window of this activity")
-    ap.add_argument("--index", type=int, default=0, help="window index within the class")
-    ap.add_argument("--head", type=int, default=0, help="which attention head to print")
+                    help="activity to inspect; with --index, the index-th window of that class")
+    ap.add_argument("--index", type=int, default=0,
+                    help="window index: within the chosen class, or within the whole test set "
+                         "when --class is omitted")
+    ap.add_argument("--head", type=int, default=0, help="attention head to print (0-based)")
     ap.add_argument("--data-dir", default="data/raw")
     ap.add_argument("--out", default="results")
+    ap.add_argument("--allow-legacy-checkpoint", action="store_true",
+                    help="load a pre-list-format checkpoint that needs unsafe pickle loading")
     args = ap.parse_args()
 
     ckpt_path = Path(args.ckpt)
@@ -279,11 +305,18 @@ def main() -> int:
         return 1
 
     from utils import load_checkpoint
-    ckpt = load_checkpoint(ckpt_path)
+    ckpt = load_checkpoint(ckpt_path, allow_legacy=args.allow_legacy_checkpoint)
     cfg = ckpt["config"]
-    model = M.build_model("transformer", cfg)
-    model.load_state_dict(ckpt["state_dict"])
-    model.eval()
+    try:
+        model = M.build_model("transformer", cfg)
+        model.load_state_dict(ckpt["state_dict"])
+        model.eval()
+        validate_head(args.head, model.blocks[0].attn.n_heads)
+    except ValueError as exc:
+        # E.g. a checkpoint with depth 0 or a --head outside the model: report it as a
+        # command-line error instead of a traceback.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     # Standardise with the statistics the checkpoint was TRAINED with. Using the full
     # training split's statistics here would shift the inputs of a model trained on a
@@ -295,7 +328,11 @@ def main() -> int:
                          n_val_subjects=cfg.get("n_val_subjects", 4),
                          frac=cfg.get("frac", 1.0), seed=cfg.get("seed", 0))
         x_te, y_te, _ = prep["test"]
-    window, true_label, idx = pick_window(x_te, y_te, args.class_name, args.index)
+    try:
+        window, true_label, idx = pick_window(x_te, y_te, args.class_name, args.index)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"[explain] {ckpt_path.name}")
     print(f"[explain] test window #{idx}, true class {CLASS_NAMES[true_label]}")
 

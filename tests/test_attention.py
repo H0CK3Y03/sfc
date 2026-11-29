@@ -685,7 +685,7 @@ def test_cli_rejects_degenerate_training_parameters() -> None:
     from train import parse_args
 
     for bad in (["--epochs", "0"], ["--patience", "0"], ["--batch-size", "0"],
-                ["--frac", "0"], ["--frac", "1.5"]):
+                ["--depth", "0"], ["--frac", "0"], ["--frac", "1.5"]):
         try:
             # argparse prints usage + error to stderr; that is expected here, not noise.
             with contextlib.redirect_stderr(io.StringIO()):
@@ -695,6 +695,15 @@ def test_cli_rejects_degenerate_training_parameters() -> None:
         raise AssertionError(f"arguments {bad} should have been rejected")
     ok = parse_args(["--epochs", "1", "--frac", "0.5"])
     assert ok.epochs == 1 and ok.frac == 0.5
+
+    # a zero-depth transformer is just a linear model, and every tool indexes blocks[0]
+    from models import TransformerClassifier
+    try:
+        TransformerClassifier(d_model=16, n_heads=4, depth=0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("depth=0 should be rejected by the model as well")
 
 
 def test_subject_split_accepts_exactly_enough_subjects() -> None:
@@ -814,6 +823,169 @@ def test_masking_is_dtype_safe_and_rejects_empty_rows() -> None:
         pass
     else:
         raise AssertionError("a fully masked query row should raise")
+
+
+# --------------------------------------------------------------------------------------
+# 19. Checkpoint loading never downgrades to unsafe pickle loading on its own
+# --------------------------------------------------------------------------------------
+def test_load_checkpoint_requires_explicit_opt_in() -> None:
+    """A legacy (numpy-array) checkpoint must not trigger weights_only=False by itself.
+
+    The old fallback looked at the exception text for "numpy"; a malicious file could
+    produce such a message. Unsafe loading is now only reachable through an explicit
+    `allow_legacy=True`, and an ordinary corrupt file simply raises.
+    """
+    import tempfile
+    from pathlib import Path as P
+
+    import numpy as np
+    import torch
+
+    from utils import load_checkpoint
+
+    with tempfile.TemporaryDirectory() as td:
+        legacy = P(td) / "legacy.pt"
+        torch.save({"mean": np.array([1.0], dtype=np.float32), "config": {}}, legacy)
+
+        try:
+            load_checkpoint(legacy)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("legacy checkpoint should require an explicit opt-in")
+
+        ckpt = load_checkpoint(legacy, allow_legacy=True)
+        assert list(ckpt["mean"]) == [1.0]
+
+        corrupt = P(td) / "corrupt.pt"
+        corrupt.write_bytes(b"this is not a checkpoint")
+        try:
+            load_checkpoint(corrupt, allow_legacy=True)   # even with the flag it must fail
+        except Exception:
+            pass
+        else:
+            raise AssertionError("a corrupt file must not load")
+
+
+# --------------------------------------------------------------------------------------
+# 20. The walkthrough validates its window index and attention head
+# --------------------------------------------------------------------------------------
+def test_explain_validates_index_and_head() -> None:
+    """Negative or excessive --index/--head values must produce a clear error.
+
+    Negative indices silently counted from the end, and an index past the end raised a bare
+    IndexError deep inside numpy.
+    """
+    import numpy as np
+
+    from explain import pick_window, validate_head
+
+    x = np.zeros((5, 4, 2), dtype=np.float32)
+    y = np.array([0, 0, 1, 1, 1])          # class 0 has two windows, class 1 has three
+
+    for bad in (-1, 5, 100):
+        try:
+            pick_window(x, y, None, bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"index {bad} should have raised")
+    try:
+        pick_window(x, y, "WALKING", 2)     # only two WALKING windows exist
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("class-specific index 2 should have raised")
+
+    _, label, idx = pick_window(x, y, "WALKING", 1)
+    assert idx == 1 and label == 0
+
+    for bad in (-1, 4):
+        try:
+            validate_head(bad, 4)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"head {bad} should have raised")
+    validate_head(3, 4)
+
+
+# --------------------------------------------------------------------------------------
+# 21. A missing checkpoint keeps its FileNotFoundError; it is not a "format" problem
+# --------------------------------------------------------------------------------------
+def test_load_checkpoint_preserves_filesystem_errors() -> None:
+    """A nonexistent path must raise FileNotFoundError, not a misleading format error.
+
+    The loader wraps genuine deserialisation failures in a message about invalid or legacy
+    checkpoints; a missing file or a permission problem has nothing to do with the format.
+    """
+    import tempfile
+    from pathlib import Path as P
+
+    from utils import load_checkpoint
+
+    with tempfile.TemporaryDirectory() as td:
+        td = P(td)
+
+        # (a) a path that does not exist
+        try:
+            load_checkpoint(td / "missing.pt")
+        except FileNotFoundError:
+            pass
+        except RuntimeError as exc:
+            raise AssertionError(
+                f"missing file was reported as a format problem: {exc}") from None
+        else:
+            raise AssertionError("a missing file must raise")
+
+        # (b) a path whose parent is a regular file -> NotADirectoryError, which is also a
+        # filesystem error, not a checkpoint-format error
+        parent_is_file = td / "not_a_dir"
+        parent_is_file.write_text("x")
+        try:
+            load_checkpoint(parent_is_file / "child.pt")
+        except (NotADirectoryError, FileNotFoundError):
+            pass
+        except RuntimeError as exc:
+            raise AssertionError(
+                f"NotADirectoryError was reported as a format problem: {exc}") from None
+        else:
+            raise AssertionError("a path under a regular file must raise")
+
+
+# --------------------------------------------------------------------------------------
+# 22. The walkthrough's manual forward pass matches the model exactly
+# --------------------------------------------------------------------------------------
+def test_explain_matches_model_probabilities() -> None:
+    """step_through() must reproduce the model's own eval-mode probabilities.
+
+    The walkthrough re-implements the forward pass by hand (block by block) for teaching
+    purposes, so it can drift from the module. This checks all four combinations of mask and
+    LayerNorm placement.
+    """
+    import numpy as np
+    import torch
+
+    from explain import step_through
+    from models import TransformerClassifier
+
+    rng = np.random.default_rng(0)
+    window = rng.normal(size=(24, 9)).astype(np.float32)
+
+    for mask in ("none", "causal"):
+        for norm in ("pre", "post"):
+            torch.manual_seed(0)
+            model = TransformerClassifier(d_model=16, n_heads=2, depth=2, dropout=0.0,
+                                          mask_mode=mask, pos_mode="sin", max_len=24,
+                                          norm=norm)
+            model.eval()
+            with torch.no_grad():
+                reference = torch.softmax(
+                    model(torch.from_numpy(window).unsqueeze(0)), dim=-1
+                )
+            out = step_through(model, window, head=0)
+            assert torch.allclose(out["probs"], reference, atol=1e-5), \
+                f"walkthrough differs from the model for mask={mask}, norm={norm}"
 
 
 # --------------------------------------------------------------------------------------

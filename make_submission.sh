@@ -43,9 +43,30 @@ fi
 
 NAME="${VARIANT}-${LOGIN}.zip"
 
-if [ ! -f report/report.pdf ]; then
-  echo "warning: report/report.pdf is missing. The assignment requires the report in the" >&2
-  echo "         archive; build it first and put it at report/report.pdf." >&2
+# Required deliverables. Fail BEFORE creating anything: an archive without the report is
+# not a submission, and silently shipping one is worse than refusing.
+REQUIRED_FILES=(
+  README.md CHECKLIST.md requirements.txt .gitattributes
+  install.sh run_demo.sh run_experiment.sh make_submission.sh
+  report/report.pdf report/report.tex slides/slides.pdf slides/slides.tex
+  data/download.py
+  src/attention.py src/data.py src/evaluate.py src/explain.py src/models.py
+  src/train.py src/utils.py src/visualize.py
+  tests/test_attention.py
+  models/README.md models/har_causal_transformer.pt
+  docs/lecture-mapping.md
+)
+missing=0
+for f in "${REQUIRED_FILES[@]}"; do
+  if [ ! -f "$f" ]; then
+    echo "error: required file is missing: $f" >&2
+    missing=1
+  fi
+done
+if [ "$missing" -ne 0 ]; then
+  echo "refusing to build an incomplete archive" >&2
+  echo "(any archive from a previous run, if present, was left untouched)" >&2
+  exit 3
 fi
 
 rm -f "$NAME"
@@ -55,6 +76,7 @@ zip -r -9 "$NAME" . \
   -x ".venv/*" \
   -x "runs/*" \
   -x "results_quick/*" \
+  -x "results/demo/*" \
   -x "data/raw/*" \
   -x "presentations/*" \
   -x "assignment.txt" \

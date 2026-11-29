@@ -92,7 +92,7 @@ python tests/test_attention.py
 bash run_demo.sh
 ```
 
-Runs the 27 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
+Runs the 31 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
 data (≈ 1–2 min on CPU), and writes example attention figures to `results/demo/`.
 
 Look inside the network, step by step (good preparation for the defence):
@@ -116,6 +116,7 @@ Full experiment grid (resumable — already-finished runs are skipped):
 ```bash
 bash run_experiment.sh                 # ~6–9 h on CPU
 QUICK=1 bash run_experiment.sh         # tiny smoke version of the whole grid
+PLAN=1 QUICK=1 bash run_experiment.sh  # print the resolved plan, train nothing
 DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 .venv/bin/python src/evaluate.py       # tables + figures in results/
 ```
@@ -123,6 +124,11 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 The grid uses two seed lists: `SEEDS` for the headline comparison (E1) and `SEEDS3` for the
 secondary groups (E2–E4, E6–E9). Extending *everything* to five seeds therefore needs both:
 `SEEDS="0 1 2 3 4" SEEDS3="0 1 2 3 4" bash run_experiment.sh`.
+
+`QUICK=1` writes to `runs/quick` and `results_quick/`, so a one-seed plumbing test can never
+overwrite the full results in `runs/main` and `results/` (it also skips the slow capacity
+group). `PLAN=1` prints the resolved output directory, epoch count and seed lists and exits
+without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 
 ## 4. Program parameters
 
@@ -174,7 +180,7 @@ secondary groups (E2–E4, E6–E9). Extending *everything* to five seeds theref
 │   ├── explain.py             step-by-step forward pass for one window (for the defence)
 │   └── utils.py               seeding, metrics, JSON logging
 ├── tests/
-│   └── test_attention.py      27 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
+│   └── test_attention.py      31 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
 ├── docs/
 │   └── lecture-mapping.md     which lecture slide each piece of code implements
 ├── report/
@@ -242,6 +248,10 @@ the hand-written version produces the same numbers.
 | `download_archive_check_detects_truncation` | a truncated cached download is rejected and fetched again |
 | `attention_diagnostics_match_the_uniform_baseline` | perfectly uniform attention scores entropy 1.0 and lag ratio 1.0 (calibration) |
 | `masking_is_dtype_safe_and_rejects_empty_rows` | float16 masking does not overflow; a query with no allowed key raises |
+| `load_checkpoint_requires_explicit_opt_in` | unsafe checkpoint loading needs an explicit flag; corrupt files raise |
+| `explain_validates_index_and_head` | the walkthrough rejects negative/out-of-range window and head indices |
+| `load_checkpoint_preserves_filesystem_errors` | a missing checkpoint raises `FileNotFoundError`, not a format error |
+| `explain_matches_model_probabilities` | the manual walkthrough equals the model for both masks and pre/post-LN |
 | `config_signature_detects_differences` | two runs differing only in an omitted setting are not merged |
 | `cosine_positional_encoding` | the cosine-only ablation still gives every position a unique vector |
 
@@ -468,9 +478,11 @@ row 0. All three are corrected in `src/visualize.py`.
 
 ### 8.7 Error analysis
 
-SITTING ↔ STANDING dominates the confusion matrix (≈ 113 sitting windows predicted as
-standing, 94 the other way; WALKING and LAYING are near-perfect). Physically sensible: with a
-waist-mounted phone those two static postures differ mainly by small trunk-angle changes.
+SITTING ↔ STANDING dominates the confusion matrix. For the CNN (seed 0) it accounts for 113
+sitting→standing and 94 standing→sitting errors; the figure shows the **causal+anytime
+transformer** instead, where the same pair contributes 106 errors in each direction. WALKING
+and LAYING are near-perfect either way. Physically sensible: with a waist-mounted phone those
+two static postures differ mainly by small trunk-angle changes.
 
 ### 8.8 Summary of what the results show
 
@@ -484,8 +496,9 @@ waist-mounted phone those two static postures differ mainly by small trunk-angle
    varies twice as much across seeds.
 3. **Data.** The CNN is saturated at 296 windows; the transformer needs far more data than
    this dataset offers before it could catch up.
-4. **Where attention does pay off.** One causal model gives an exact accuracy–latency curve
-   (85 % at 0.32 s). The gain it shows over the bidirectional model comes from the *anytime
+4. **Where attention does pay off.** One causal model gives an exact
+   accuracy-versus-observation-budget curve (85 % at 0.32 s of sensor data; this is observed
+   sensor time, not a measured compute latency). The gain it shows over the bidirectional model comes from the *anytime
    objective*, not from the mask (§8.4). The mechanism works; on this task and budget its
    flexibility simply is not converted into accuracy.
 

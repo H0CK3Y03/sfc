@@ -101,6 +101,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--patience must be >= 1")
     if args.batch_size < 1:
         p.error("--batch-size must be >= 1")
+    if args.depth < 1:
+        p.error("--depth must be >= 1")
     if not (0.0 < args.frac <= 1.0):
         p.error(f"--frac must be in (0, 1], got {args.frac}")
     return args
@@ -166,8 +168,7 @@ def predict_prefix_torch(model, x: np.ndarray, k: int, device,
     return np.concatenate(out)
 
 
-def early_sweep(predict_fn, x_test: np.ndarray, y_test: np.ndarray,
-                max_len: int) -> dict:
+def early_sweep(predict_fn, y_test: np.ndarray, max_len: int) -> dict:
     """Accuracy / macro-F1 as a function of how many timesteps the model is allowed to see.
 
     This is the "early classification" experiment: a model that must decide after 32 of
@@ -290,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
                      n_val_subjects=args.n_val_subjects, frac=args.frac, seed=args.seed)
     (x_tr, y_tr, s_tr) = prep["train"]
     (x_va, y_va, _) = prep["val"]
-    (x_te, y_te, s_te) = prep["test"]
+    (x_te, y_te, _) = prep["test"]
     mean, std = prep["mean"], prep["std"]
     data_fp = prep["fingerprint"]
 
@@ -354,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         val_metrics = compute_metrics(y_va, val_pred)
         test_pred = model.predict(x_te)
         test_metrics = compute_metrics(y_te, test_pred)
-        early = early_sweep(lambda k: model.predict(x_te, k), x_te, y_te, max_len)
+        early = early_sweep(lambda k: model.predict(x_te, k), y_te, max_len)
 
     # ---------------- torch models ----------------
     else:
@@ -369,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         _, _, val_metrics = evaluate_torch(model, val_loader, device)
         _, _, test_metrics = evaluate_torch(model, test_loader, device)
         early = early_sweep(
-            lambda k: predict_prefix_torch(model, x_te, k, device), x_te, y_te, max_len
+            lambda k: predict_prefix_torch(model, x_te, k, device), y_te, max_len
         )
 
         # keep the trained weights: required by the assignment when training takes long

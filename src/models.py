@@ -82,6 +82,10 @@ class TransformerClassifier(nn.Module):
         norm: str = "pre",
     ) -> None:
         super().__init__()
+        if depth < 1:
+            # A transformer with no block is just a linear model on one timestep, and every
+            # downstream tool (attention maps, the walkthrough) indexes blocks[0].
+            raise ValueError(f"depth must be >= 1, got {depth}")
         self.mask_mode = mask_mode
         self.max_len = max_len
         self.norm = norm
@@ -287,7 +291,7 @@ class GRUClassifier(nn.Module):
         self.head = nn.Linear(hidden, n_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        out, h_n = self.gru(x)                  # out (B,T,H), h_n (1,B,H)
+        _, h_n = self.gru(x)                    # h_n (1,B,H) is all we need
         return self.head(self.drop(h_n[-1]))    # last hidden state -> logits
 
     def forward_prefix(self, x: torch.Tensor, k: int) -> torch.Tensor:

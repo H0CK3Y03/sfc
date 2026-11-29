@@ -71,7 +71,7 @@ Mention the class balance (~17 % per class) so accuracy is a meaningful number.
 
 * `src/attention.py`: the mechanism written by hand, ~40 lines; `nn.MultiheadAttention`
   used only as a test reference;
-* the 27 tests and what each proves (a table is a good use of space here);
+* the 31 tests and what each proves (a table is a good use of space here);
 * the two readouts: mean-pool (bidirectional) vs last position (causal);
 * the anytime objective: loss evaluated at positions 15, 31, …, 127 so one model serves
   several latencies.

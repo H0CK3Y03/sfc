@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -47,10 +48,10 @@ import models as M
 from utils import CLASS_NAMES
 
 
-def load_checkpoint_visual(path: str | Path):
+def load_checkpoint_visual(path: str | Path, allow_legacy: bool = False):
     """Rebuild the model from the config stored next to the weights."""
     from utils import load_checkpoint as _safe_load
-    ckpt = _safe_load(path)
+    ckpt = _safe_load(path, allow_legacy=allow_legacy)
     cfg = ckpt["config"]
     model = M.build_model("transformer", cfg)
     model.load_state_dict(ckpt["state_dict"])
@@ -292,12 +293,19 @@ def main() -> int:
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--data-dir", default="data/raw")
     ap.add_argument("--out", default="results")
+    ap.add_argument("--allow-legacy-checkpoint", action="store_true",
+                    help="load a pre-list-format checkpoint that needs unsafe pickle loading")
     args = ap.parse_args()
+
+    ckpt_path = Path(args.ckpt)
+    if not ckpt_path.is_file():
+        print(f"[visualize] checkpoint not found: {ckpt_path}", file=sys.stderr)
+        return 1
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    model, cfg, ckpt = load_checkpoint_visual(args.ckpt)
+    model, cfg, ckpt = load_checkpoint_visual(ckpt_path, args.allow_legacy_checkpoint)
     x_te, y_te, s_te = get_test_windows(args.data_dir, cfg, ckpt)
 
     print(f"[visualize] {Path(args.ckpt).name}")
