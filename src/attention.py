@@ -91,7 +91,7 @@ class PositionalEncoding(nn.Module):
     shuffled the same way and the model cannot tell the difference. Time-series data is
     meaningless without order, so we must inject the position explicitly.
 
-    Three modes, selectable from the command line so the effect can be ablated:
+    Four modes, selectable from the command line so the effect can be ablated:
 
     "sin" (sinusoidal, Vaswani et al. 2017, no parameters):
         PE(pos, 2i)   = sin(pos / 10000^(2i/D))
@@ -140,9 +140,11 @@ class PositionalEncoding(nn.Module):
             self.register_buffer("pe", pe, persistent=False)
 
         elif mode == "cos":
-            # A cosine-only variant, used as an ablation: the same geometric range of
-            # frequencies, but every dimension is a cosine, so there is no sin/cos
-            # quadrature (no phase information). With the standard encoding, the pair
+            # A cosine-only variant, used as an ablation: every dimension is a cosine, so
+            # there is no sin/cos quadrature (no phase information). Note that it ALSO uses a
+            # denser frequency grid than the sinusoidal encoding (one frequency per dimension
+            # instead of one per sin/cos pair), so it is not an isolated test of the pairing
+            # alone -- say so in the report. With the standard encoding, the pair
             # (sin, cos) at one frequency encodes both the value and the direction of a
             # rotation, which is what makes "look k steps back" a simple linear map. The
             # cosine-only table loses that property and is only injective by having many
@@ -193,7 +195,12 @@ def scaled_dot_product_attention(
 
     Returns (output, attention_weights):
         output            (B, H, N, dk)  -- weighted sums of values
-        attention_weights (B, H, N, N)   -- the softmax matrix, kept for visualisation
+        attention_weights (B, H, N, N)   -- the softmax matrix, kept for visualisation.
+
+    Note on the returned weights: during TRAINING the dropout module is applied to them
+    before they are returned, so rows no longer sum to one and a few weights are zeroed at
+    random. In eval mode (dropout off) they are the exact softmax matrix. Call `.eval()`
+    before reading them for any analysis or figure.
     """
     dk = q.size(-1)
 
@@ -202,12 +209,23 @@ def scaled_dot_product_attention(
     # A dot product is large and positive when two vectors point in the same direction.
     scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(dk)    # (B, H, N, N)
 
-    # STEP 2: mask. Where the mask is False we write -infinity, so that after exp() the
-    # weight becomes exactly 0 -- "you may not see this position". We use -1e9 rather than
-    # -inf to avoid NaN if a whole row were ever masked (0 * inf = NaN).
+    # STEP 2: mask. Where the mask is False we write the smallest FINITE value of the score
+    # dtype, so that after exp() the weight becomes exactly 0 -- "you may not see this
+    # position". The fill must be dtype-safe: -1e9 cannot be represented in float16 and
+    # raises "value cannot be converted to type c10::Half without overflow".
+    #
+    # A query with no allowed key has no valid attention distribution. Masking its whole row
+    # would make every entry equal, and softmax would happily return a uniform distribution
+    # over positions that were explicitly forbidden -- a plausible-looking wrong answer.
+    # We reject it instead.
     if mask is not None:
+        if not bool(mask.any(dim=-1).all()):
+            raise ValueError(
+                "attention mask leaves at least one query with no allowed key; "
+                "every row must allow at least one position"
+            )
         # `masked_fill` is elementwise; the mask (N,N) broadcasts over (B,H,N,N).
-        scores = scores.masked_fill(~mask, -1e9)
+        scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
 
     # STEP 3: softmax over the last axis = "over which source positions do I distribute
     # my attention". Each row sums to 1, so the output is a convex combination of values.
@@ -319,8 +337,9 @@ class EncoderBlock(nn.Module):
     Two ideas worth remembering for the defence:
 
     * RESIDUAL CONNECTION ("x + ..."): the block only has to learn the *change* it wants
-      to make, and the gradient can always flow straight through the "+" (d/dx of x+f(x)
-      is 1 + f'(x), never zero). This is what makes stacking many blocks trainable at all.
+      to make, and the gradient always has a direct identity route through the "+": the
+      block's derivative is 1 + f'(x). That sum can still be small, but the gradient does not
+      have to pass through f' at all, which is what makes stacking many blocks trainable.
 
     * ATTENTION vs FFN: attention is the only place where information moves between
       timesteps. The FFN is applied to each timestep independently (same weights for all

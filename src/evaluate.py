@@ -123,7 +123,7 @@ def aggregate(rows: list[dict]) -> list[dict]:
 
     table = []
     for rid, runs in sorted(groups.items()):
-        acc_mean, acc_std = mean_std([r["test"]["acc"] for r in runs])
+        test_acc_mean, test_acc_std = mean_std([r["test"]["acc"] for r in runs])
         f1_mean, f1_std = mean_std([r["test"]["f1_macro"] for r in runs])
         # Validation numbers are kept as well: comparing them with the test numbers is how
         # the leakage experiment (E3) is measured. A large positive val-test gap means the
@@ -138,7 +138,14 @@ def aggregate(rows: list[dict]) -> list[dict]:
             a = [r["early"][k]["acc"] for r in runs if k in r.get("early", {})]
             f = [r["early"][k]["f1_macro"] for r in runs if k in r.get("early", {})]
             if a:
-                early[k] = {"acc_mean": float(np.mean(a)), "acc_std": float(np.std(a)),
+                # Sample standard deviation, the same convention as mean_std() and as the
+                # ± values quoted in the report. Population SD here made the plotted error
+                # bars systematically smaller than the table (0.018 vs 0.022 at 16 steps).
+                # Separate names on purpose: reusing `acc_mean` here used to overwrite the
+                # TEST accuracy computed above with the last prefix length's accuracy, so the
+                # table's accuracy column silently depended on the early-classification sweep.
+                ek_mean, ek_std = mean_std(a)
+                early[k] = {"acc_mean": ek_mean, "acc_std": ek_std,
                             "f1_mean": float(np.mean(f))}
 
         table.append({
@@ -155,8 +162,8 @@ def aggregate(rows: list[dict]) -> list[dict]:
             "frac": cfg["frac"],
             "val_mode": cfg["val_mode"],
             "seeds": len(runs),
-            "acc_mean": acc_mean,
-            "acc_std": acc_std,
+            "acc_mean": test_acc_mean,
+            "acc_std": test_acc_std,
             "f1_mean": f1_mean,
             "f1_std": f1_std,
             "val_f1_mean": val_f1_mean,
@@ -295,6 +302,12 @@ def write_ablation_table(table: list[dict], out_dir: Path) -> None:
         seeds = sorted(set(base) & {x["config"]["seed"] for x in r["_runs"]})
         cur = {x["config"]["seed"]: x["test"]["f1_macro"] for x in r["_runs"]}
         s = paired_stats([cur[k] for k in seeds], [base[k] for k in seeds])
+        if not s:
+            # Fewer than two overlapping seeds: paired_stats returns {}. Indexing it later
+            # used to raise KeyError, so an incomplete grid could crash the whole evaluation.
+            print(f"[evaluate] note: skipping {r['run_id']}: fewer than two seeds overlap "
+                  f"with the default transformer", file=sys.stderr)
+            continue
         rows.append((r, s))
 
     if not rows:
@@ -415,7 +428,7 @@ def fig_main_comparison(table: list[dict], out_dir: Path) -> None:
                    error_kw={"elinewidth": 1.2})
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels(labels)
-    ax.set_xlabel("test macro-F1 (mean ± std over 3 seeds)")
+    ax.set_xlabel("test macro-F1 (mean ± std over 3 seeds; deterministic baselines: single run)")
     ax.set_title("Headline comparison, full training set")
     ax.set_xlim(min(means) - 0.12, 1.0)
     ax.grid(axis="x", alpha=0.3)
@@ -432,6 +445,11 @@ def fig_data_efficiency(table: list[dict], out_dir: Path) -> None:
     here produced a dozen one-point series and a meaningless legend.
     """
     def is_sweep(r):
+        # Only the subject-split runs: the leaky window-split row from E3 has the same
+        # fraction and label, and would otherwise add a second, non-comparable point at
+        # 100 % to the transformer series.
+        if r["val_mode"] != "subject":
+            return False
         if r["model"] == "cnn":
             return True
         base = r["run_id"].split("~")[0]

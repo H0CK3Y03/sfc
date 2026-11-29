@@ -173,8 +173,15 @@ def split_train_val(
     subjects = np.unique(subject)
 
     if val_mode == "subject":
-        if len(subjects) <= n_val_subjects + 2:
-            raise ValueError("not enough subjects for a subject-wise validation split")
+        if n_val_subjects < 1:
+            raise ValueError(f"n_val_subjects must be >= 1, got {n_val_subjects}")
+        # linspace needs n_val+2 points (both endpoints are dropped), so n_val+2 subjects
+        # is exactly enough -- requiring strictly more would reject a valid split.
+        if len(subjects) < n_val_subjects + 2:
+            raise ValueError(
+                f"not enough subjects for a subject-wise split: "
+                f"{len(subjects)} subjects, {n_val_subjects} requested"
+            )
         # Evenly spaced positions in the sorted subject list, endpoints excluded:
         # e.g. 21 subjects / 4 validation subjects -> indices 4, 8, 12, 16.
         positions = np.linspace(0, len(subjects) - 1, n_val_subjects + 2)[1:-1]
@@ -267,6 +274,10 @@ def prepare(
       whether or not this rule is followed -- which is why only the frac < 1 rows changed
       when this was fixed.
     """
+    # Validate cheap arguments before the (multi-second) dataset load.
+    if not (0.0 < frac <= 1.0):
+        raise ValueError(f"frac must be in (0, 1], got {frac!r}")
+
     raw = load_raw(data_dir)
     x_tr_all, y_tr_all, s_tr_all = raw["train"]
     x_te, y_te, s_te = raw["test"]
@@ -275,9 +286,6 @@ def prepare(
         x_tr_all, y_tr_all, s_tr_all,
         val_mode=val_mode, n_val_subjects=n_val_subjects,
     )
-
-    if not (0.0 < frac <= 1.0):
-        raise ValueError(f"frac must be in (0, 1], got {frac!r}")
 
     # Identity of the DATA, not just of its path: two different copies under the same
     # directory name would otherwise be indistinguishable. Hashed from the raw arrays

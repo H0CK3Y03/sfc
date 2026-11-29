@@ -57,7 +57,9 @@ instead of the original **post-LN**. Both lecture variants are implemented
 
 ## 2. Installation
 
-Tested on Ubuntu (SFC VM) with Python 3.9+ (the installer enforces the same minimum), no administrator rights needed.
+Developed and tested on Ubuntu 24.04 (WSL2) with Python 3.12 and CPU-only PyTorch; the
+installer enforces Python 3.9+ and needs no administrator rights. It has **not yet been run
+inside the official SFC VM image** — see §10 for what to check first.
 
 ```bash
 bash install.sh          # creates .venv, installs CPU PyTorch, downloads data, runs tests
@@ -90,7 +92,7 @@ python tests/test_attention.py
 bash run_demo.sh
 ```
 
-Runs the 20 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
+Runs the 27 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
 data (≈ 1–2 min on CPU), and writes example attention figures to `results/demo/`.
 
 Look inside the network, step by step (good preparation for the defence):
@@ -172,7 +174,7 @@ secondary groups (E2–E4, E6–E9). Extending *everything* to five seeds theref
 │   ├── explain.py             step-by-step forward pass for one window (for the defence)
 │   └── utils.py               seeding, metrics, JSON logging
 ├── tests/
-│   └── test_attention.py      20 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
+│   └── test_attention.py      27 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
 ├── docs/
 │   └── lecture-mapping.md     which lecture slide each piece of code implements
 ├── report/
@@ -233,6 +235,13 @@ the hand-written version produces the same numbers.
 | `prefix_length_is_validated` | `forward_prefix(0)` raises instead of reading position −1 (regression) |
 | `load_test_uses_given_statistics` | a checkpoint is evaluated with its own mean/std (regression) |
 | `safe_extract_rejects_escaping_paths` | a zip entry like `../escaped.txt` is not written outside the destination |
+| `forward_positions_rejects_out_of_range` | a negative readout position raises instead of wrapping to the last timestep |
+| `summary_features_rejects_invalid_prefix` | the feature extractor validates `k` instead of returning NaNs |
+| `cli_rejects_degenerate_training_parameters` | `--epochs 0`, `--patience 0` and `--frac` outside (0,1] are rejected |
+| `subject_split_accepts_exactly_enough_subjects` | n_val+2 subjects is exactly enough for a subject-wise split |
+| `download_archive_check_detects_truncation` | a truncated cached download is rejected and fetched again |
+| `attention_diagnostics_match_the_uniform_baseline` | perfectly uniform attention scores entropy 1.0 and lag ratio 1.0 (calibration) |
+| `masking_is_dtype_safe_and_rejects_empty_rows` | float16 masking does not overflow; a query with no allowed key raises |
 | `config_signature_detects_differences` | two runs differing only in an omitted setting are not merged |
 | `cosine_positional_encoding` | the cosine-only ablation still gives every position a unique vector |
 
@@ -241,7 +250,8 @@ the hand-written version produces the same numbers.
 Rules that the whole pipeline follows (and that the report defends):
 
 * **Splits.** The official UCI train/test split is used unchanged; the test set is
-  evaluated once per run, at the end. The official train part is split by **subject**:
+  held out until training is complete, then used for the final metrics and the prefix curve
+  (no model-selection decision touches it). The official train part is split by **subject**:
   4 of its 21 volunteers become the validation set (~19 % of the windows). Windows overlap
   in time, so a window-level validation split would leak information between train and
   validation — `--val-mode window` exists to *measure* that leak (experiment E3).
@@ -281,6 +291,11 @@ Rules that the whole pipeline follows (and that the report defends):
   `data/raw/PROVENANCE.txt`), and the evaluator prints how many unverified records it is
   trusting instead of pretending they were checked. `runs/` itself is not part of the
   submission archive; the tables derived from it are in `results/`.
+* **Reproduction check.** Re-running the current code for the CNN and the transformer at
+  seed 0 reproduces the stored test predictions and confusion matrices **exactly** (identical
+  accuracy and macro-F1); the per-epoch training losses differ only in the fourth decimal
+  (~3·10⁻⁴), because PyTorch reduces over CPU threads in a non-deterministic order. The
+  reported metrics, not the loss trace, are the reproducible artefact.
 * **Input validation.** `frac` must lie in (0, 1]; `forward_prefix(k)` requires
   `1 ≤ k ≤ T` (and `k ≥ 4` for the CNN, which pools twice) and raises instead of silently
   reading the last position.
@@ -290,8 +305,9 @@ Rules that the whole pipeline follows (and that the report defends):
 All numbers below are on the **official UCI test split** (2947 windows from 9 volunteers
 never seen in training). Stochastic models are reported as mean ± standard deviation over
 **3 seeds**; the two deterministic references (logistic regression, majority class) are
-single runs and appear without a spread. The test set was evaluated once per run; nothing in
-the model-selection loop ever saw it.
+single runs and appear without a spread. The test is held out until training is complete and
+then used for the final metrics and the prefix curve; nothing in the model-selection loop ever
+saw it.
 
 ### 8.1 Headline comparison (approximately matched capacity)
 
@@ -338,11 +354,14 @@ have would be speculation.
 | sensor time | 0.32 s | 0.64 s | 0.96 s | 1.28 s | 1.60 s | 1.92 s | 2.56 s |
 |---|---|---|---|---|---|---|---|
 | timesteps | 16 | 32 | 48 | 64 | 80 | 96 | 128 |
-| test accuracy | 0.824 | 0.863 | 0.869 | 0.871 | 0.874 | 0.874 | 0.877 |
+| test accuracy (mean ± std, 3 seeds) | 0.846 ± 0.022 | 0.881 ± 0.019 | 0.890 ± 0.019 | 0.894 ± 0.021 | 0.897 ± 0.020 | 0.898 ± 0.022 | 0.900 ± 0.020 |
 
-82 % accuracy from 0.32 s of sensor data; the last 80 % of the window buys 5 points. Because
-of the causal mask this is *exact*, not an approximation (proved by
-`test_causal_model_prefix_is_exact`). A CNN trained on full windows can be truncated too, but
+85 % accuracy from 0.32 s of sensor data; the last 80 % of the window buys 5 points. These are
+three-seed means, the same aggregate that `fig_early_classification` plots (the seed-0 values are 82.4 % and
+87.7 %). Because of the causal mask this is *exact*, not an approximation (proved by
+`test_causal_model_prefix_is_exact`), and a k-sample prediction computes only k timesteps
+(asserted by the same test with a forward hook). The axis is a **sensor-observation budget**,
+not a measured inference latency: we did not benchmark wall-clock time per prefix. A CNN trained on full windows can be truncated too, but
 that is a distribution shift for it, so the comparison is not symmetric and we do not claim
 it is.
 
@@ -424,18 +443,28 @@ its benefit.
 
 ### 8.6 What the attention learned
 
-Row entropy, normalised so 1.0 = uniform over the visible positions
-(`results/attention_stats.json`):
+Statistics are computed over the **whole test split** (2947 windows, all nine held-out
+volunteers) and compared with the exact uniform baseline for each mask
+(`results/attention_stats_causal.json`, `..._bidirectional.json`):
 
-| model | normalised entropy | interpretation |
-|---|---|---|
-| causal | ≈ 0.78 | non-trivial, mass decays with lag (≈ 4–7× more on the last few samples) |
-| bidirectional | ≈ 0.94–0.99 | essentially uniform: the heads never learned to select |
+| model | entropy (1.0 = uniform) | self-attention vs chance | weight at lag 0 vs uniform | mean at lags ≥ 64 |
+|---|---|---|---|---|
+| causal | 0.77–0.84 | 1.17–1.42× | 1.14–1.34× | 0.43–0.74× |
+| bidirectional | 0.80–0.87 | 0.85–1.02× | 0.85–1.02× | 0.85–1.08× |
 
-The causal model learned a **recency** profile, which is what a sensor window should look
-like. The bidirectional model behaved like "MLP per timestep + average pooling" — using
-attention, but not *learning to attend*. That is the most plausible explanation for its
-3.8-point deficit against the CNN, and it is a result rather than a bug.
+Both encoders are only **mildly selective** (15–23 % below the maximum entropy), so the
+earlier claim that the causal model "learned to attend" while the bidirectional one did not
+is not supported. What does differ is the lag profile: the causal heads put 1.1–1.3× the
+uniform weight on the first few timesteps and 0.4–0.7× on lags beyond 64 — a weak recency
+bias — while the bidirectional heads are flat within about 15 %. So a recency preference is
+learned, but weakly, and neither encoder has a pronounced temporal structure. That is
+consistent with the positional-encoding ablation and is the most plausible explanation for
+why the transformer trails the CNN: it behaves closer to a per-timestep MLP with weighted
+average pooling than to a model that learns *where* to look.
+
+A first version of this analysis averaged the first 512 test windows (subjects 2 and 4 only),
+normalised causal entropy by log T instead of log(i+1), and read the diagonal after dropping
+row 0. All three are corrected in `src/visualize.py`.
 
 ### 8.7 Error analysis
 
@@ -456,10 +485,9 @@ waist-mounted phone those two static postures differ mainly by small trunk-angle
 3. **Data.** The CNN is saturated at 296 windows; the transformer needs far more data than
    this dataset offers before it could catch up.
 4. **Where attention does pay off.** One causal model gives an exact accuracy–latency curve
-   (82 % at 0.32 s), and it learned a sensible recency profile. The gain it shows over the
-   bidirectional model comes from the *anytime objective*, not from the mask (§8.4). The
-   mechanism works; on this task and budget its flexibility simply is not converted into
-   accuracy.
+   (85 % at 0.32 s). The gain it shows over the bidirectional model comes from the *anytime
+   objective*, not from the mask (§8.4). The mechanism works; on this task and budget its
+   flexibility simply is not converted into accuracy.
 
 Full tables: `results/results.md`. Figures: `results/*.png` (vector `.pdf` versions).
 Every individual run, with its seed and full configuration, is in `runs/`.
@@ -477,7 +505,7 @@ graded in):
 | transformer, causal + anytime | 7–9 min | 13 |
 | logistic regression | 3 s | — |
 
-The full grid (`run_experiment.sh`, experiments E0–E8) takes roughly **6–9 hours** on CPU,
+The full grid (`run_experiment.sh`, experiments E0–E9) takes roughly **6–9 hours** on CPU,
 which is why every run is resumable and the results are shipped as JSON. A GPU
 (`--device cuda`, or `bash install.sh --cuda`) reduces transformer training by roughly an
 order of magnitude, but the CPU numbers above are the ones that matter for reproducing the
@@ -499,6 +527,10 @@ submitted results in the SFC VM.
 * The leakage experiment was inconclusive (§8.5): validation difficulty and window overlap
   are confounded, so we cannot quantify the leak, only argue for the subject-wise split on
   principle.
+* The project was never executed inside the official SFC VM image. Everything is CPU-only,
+  uses a local virtual environment and needs no root, but two things should be checked there
+  first: the Python version (3.9+ required) and outbound access to PyPI and to the UCI
+  dataset URL.
 * Attention has quadratic cost in window length: one `32 × 4 heads × 128 × 128` weight
   tensor is 8.4 MB in float32, and several such tensors are alive per layer during
   backpropagation. Doubling the window to 256 samples quadruples that, which is why windows
@@ -520,7 +552,6 @@ They were **not** used to produce any experimental result: every number in §8 c
 running the code in this repository, and every run is reproducible from its recorded seed
 and configuration. All code was reviewed line by line and can be explained at the defence.
 
-<!-- adjust this section to describe what you actually did -->
 
 ## 12. Building the report and the slides
 

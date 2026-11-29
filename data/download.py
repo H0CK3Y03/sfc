@@ -41,18 +41,20 @@ URL = ("https://archive.ics.uci.edu/static/public/240/"
        "human+activity+recognition+using+smartphones.zip")
 
 # Files we require before declaring the dataset usable. Their absence almost always means
-# a corrupted or partial download.
-REQUIRED = [
-    "activity_labels.txt",
-    "train/y_train.txt",
-    "train/subject_train.txt",
-    "test/y_test.txt",
-    "test/subject_test.txt",
-    "train/Inertial Signals/body_acc_x_train.txt",
-    "train/Inertial Signals/total_acc_z_train.txt",
-    "test/Inertial Signals/body_acc_x_test.txt",
-    "test/Inertial Signals/total_acc_z_test.txt",
+# a corrupted or partial download. All NINE inertial channels are listed for both splits:
+# checking only a sample let a partial extraction pass, then fail later in data loading.
+CHANNELS = [
+    "body_acc_x", "body_acc_y", "body_acc_z",
+    "body_gyro_x", "body_gyro_y", "body_gyro_z",
+    "total_acc_x", "total_acc_y", "total_acc_z",
 ]
+REQUIRED = (
+    ["activity_labels.txt"]
+    + [f"{split}/{f}_{split}.txt" for split in ("train", "test")
+       for f in ("y", "subject")]
+    + [f"{split}/Inertial Signals/{ch}_{split}.txt"
+       for split in ("train", "test") for ch in CHANNELS]
+)
 
 
 def _progress(blocks: int, block_size: int, total: int) -> None:
@@ -72,6 +74,20 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _archive_ok(path: Path) -> bool:
+    """True if `path` is a readable zip file.
+
+    An interrupted download leaves a truncated archive. Without this check the file would
+    be reused on the next run (because it exists) and every extraction would fail with a
+    cryptic BadZipFile; instead we detect it and fetch again.
+    """
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return zf.testzip() is None
+    except (zipfile.BadZipFile, OSError):
+        return False
 
 
 def _safe_extract(zip_path: Path, dest: Path) -> None:
@@ -130,6 +146,10 @@ def main() -> int:
         outer = dest / "_download" / "har.zip"
         outer.parent.mkdir(parents=True, exist_ok=True)
 
+        if outer.exists() and not _archive_ok(outer):
+            print("[download] cached archive is unreadable (interrupted download?); "
+                  "fetching it again")
+            outer.unlink()
         if not outer.exists():
             print(f"[download] {URL}")
             urllib.request.urlretrieve(URL, outer, reporthook=_progress)

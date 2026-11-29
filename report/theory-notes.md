@@ -84,7 +84,7 @@ Key points for the report:
 * heads are *not* separate models and are *not* trained separately — they are sub-modules
   inside one block, updated by the same backward pass;
 * what each head specialises in is **learned and observed afterwards**, not programmed. In
-  our causal model the heads developed a recency profile (see §6.4); in the bidirectional
+  our causal model the heads stayed close to uniform (see §6.6); in the bidirectional
   model they stayed almost uniform.
 
 ### 2.4 Positional encoding
@@ -119,7 +119,8 @@ x = x + FeedForward(LayerNorm(x))              # transforms each timestep separa
 ```
 
 * **Residual connection.** The block learns only the *change* it wants to make. Its
-  derivative is `1 + f'(x)`, so every block has a gradient path of slope at least 1: this is
+  derivative is `1 + f'(x)`: the sum can still be small, but there is always a direct identity
+  path that bypasses f', which is what makes deep stacks trainable: this is
   what makes depth trainable (and what our `--depth` ablation tests).
 * **LayerNorm** keeps each timestep's vector at a stable scale; **pre-LN** (normalise
   before the sub-layer) keeps the residual path clean.
@@ -303,9 +304,12 @@ The numbers live in `results/stats.json`; the table in `results/results.md` prin
 | timesteps | 16 | 32 | 48 | 64 | 96 | 128 |
 |---|---|---|---|---|---|---|
 | sensor time | 0.32 s | 0.64 s | 0.96 s | 1.28 s | 1.92 s | 2.56 s |
-| accuracy | 0.824 | 0.863 | 0.869 | 0.871 | 0.874 | 0.877 |
+| accuracy (3 seeds) | 0.846 ± 0.022 | 0.881 ± 0.019 | 0.890 ± 0.019 | 0.894 ± 0.021 | 0.898 ± 0.022 | 0.900 ± 0.020 |
 
-82 % from 0.32 s. This is exact, not approximate, because of the causal mask. Do not compare
+About 85 % from 0.32 s (three-seed mean; the figure plots the same aggregate). This is exact,
+not approximate, because of the causal mask, and a k-sample prediction computes only k
+timesteps. The axis is sensor-observation time, not measured inference latency — say
+"observation budget" unless you benchmark wall-clock time. Do not compare
 it to a truncated CNN as if the conditions were the same — say that the CNN is
 out-of-distribution when truncated and would need retraining per latency.
 
@@ -398,19 +402,29 @@ would be the wrong inference from a confounded experiment.
 
 ### 6.6 What the attention learned (quantified)
 
-`results/attention_stats.json`, row entropy normalised so 1.0 = uniform over visible
-positions:
+`results/attention_stats_causal.json` and `..._bidirectional.json`, computed over the whole
+test split (2947 windows, nine subjects) and compared with the exact uniform baseline:
 
-| model | entropy | self weight | reading |
-|---|---|---|---|
-| causal | ≈ 0.78 | ≈ 0.04 | learned; mass decays with lag, 4–7× above uniform on the last few samples |
-| bidirectional | ≈ 0.94–0.99 | ≈ 0.007 | essentially uniform; never learned to select |
+| model | entropy (1.0 = uniform) | self-attention / chance | lag 0 / uniform | mean at lags ≥ 64 |
+|---|---|---|---|---|
+| causal | 0.77–0.84 | 1.17–1.42 | 1.14–1.34 | 0.43–0.74 |
+| bidirectional | 0.80–0.87 | 0.85–1.02 | 0.85–1.02 | 0.85–1.08 |
 
-* The causal model learned a **recency** profile — the physically sensible behaviour.
-* The bidirectional model degenerated into "MLP per timestep + average pooling": attention
-  is present but not selective. This explains its deficit against the CNN and dovetails with
-  the PE result (if attention does not use order, removing positional information cannot
-  hurt much).
+* **Both** encoders are only mildly selective (15–23 % below maximum entropy), so do not
+  write "the causal model learned to attend, the bidirectional one did not" — that contrast
+  was an artefact of normalising causal entropy by log T. The causal model does weight the
+  current timestep 1.2–1.4× above chance (the bidirectional one is at chance), but that is a
+  weak effect.
+* The lag profiles do differ: causal heads are 1.1–1.3× uniform at short lags and 0.4–0.7×
+  beyond lag 64 (a weak recency bias); bidirectional heads are flat within ~15 %. Call it a
+  *weak recency preference*, not a "learned recency profile".
+* The honest reading: attention is present but weakly selective, which is consistent with
+  the PE ablation (removing order does not hurt) and explains why the transformer behaves
+  like a per-timestep MLP with weighted averaging.
+* Three methodological traps, all fixed and worth mentioning in the defence: the first
+  version averaged only the first 512 windows (subjects 2 and 4 of 9), normalised causal
+  entropy by log T instead of log(i+1), and read the diagonal after dropping row 0 (which
+  measures lag 1). See `src/visualize.py`.
 * Caveat: one checkpoint, one seed; heads are often redundant. Descriptive claim only.
 
 ### 6.7 Errors
@@ -437,7 +451,7 @@ next step; only the official test number should be quoted as "the result".
 > model's heads stayed almost uniform, so the model behaved as a per-timestep MLP with
 > average pooling, and removing positional encoding did not hurt it. The transformer does have
 > one concrete advantage: with a causal mask it yields an exact accuracy–latency curve
-> (82 % from 0.32 s) from a single model.
+> (85 % from 0.32 s) from a single model.
 
 ---
 

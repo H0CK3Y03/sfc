@@ -49,7 +49,7 @@ EARLY_PREFIXES = [16, 32, 48, 64, 80, 96, 112, 128]
 # CLI
 # --------------------------------------------------------------------------------------
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description=__doc__,
+    p = argparse.ArgumentParser(prog="train.py", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default="transformer",
                    choices=["transformer", "cnn", "gru", "logreg", "majority"])
@@ -91,7 +91,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--device", default="auto")
     p.add_argument("--force", action="store_true", help="re-run even if results exist")
     p.add_argument("--quiet", action="store_true")
-    return p.parse_args(argv)
+
+    args = p.parse_args(argv)
+    # Cheap guards for values that would otherwise fail deep inside training (or, worse,
+    # produce a model with no trained weights at all when epochs == 0).
+    if args.epochs < 1:
+        p.error("--epochs must be >= 1")
+    if args.patience < 1:
+        p.error("--patience must be >= 1")
+    if args.batch_size < 1:
+        p.error("--batch-size must be >= 1")
+    if not (0.0 < args.frac <= 1.0):
+        p.error(f"--frac must be in (0, 1], got {args.frac}")
+    return args
 
 
 def build_config(args: argparse.Namespace) -> dict:
@@ -352,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         test_loader = D.make_loader(x_te, y_te, 256, False)
 
         with Timer() as t_fit:
-            train_info, _, history = train_torch(model, train_loader, val_loader, cfg, device)
+            _, _, history = train_torch(model, train_loader, val_loader, cfg, device)
 
         _, _, val_metrics = evaluate_torch(model, val_loader, device)
         _, _, test_metrics = evaluate_torch(model, test_loader, device)
@@ -363,8 +375,10 @@ def main(argv: list[str] | None = None) -> int:
         # keep the trained weights: required by the assignment when training takes long
         ckpt_path = out_dir / "ckpt" / f"{rid}__seed{args.seed}.pt"
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+        # mean/std as plain lists: keeps the checkpoint loadable with torch's safe
+        # weights_only=True path (numpy arrays are rejected there).
         torch.save({"state_dict": model.state_dict(), "config": cfg,
-                    "mean": mean, "std": std}, ckpt_path)
+                    "mean": mean.tolist(), "std": std.tolist()}, ckpt_path)
 
     n_params = M.count_params(model)
     total_seconds = time.time() - t_start

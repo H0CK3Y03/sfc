@@ -299,13 +299,23 @@ def test_causal_model_prefix_is_exact() -> None:
     x_perturbed = x.clone()
     x_perturbed[:, 16:] = torch.randn(2, 16, 9)
 
+    # The prefix path must also COMPUTE only k timesteps, not merely give the same answer.
+    # A forward hook on the first block records the sequence length it receives.
+    seen = []
+    handle = model.blocks[0].register_forward_hook(
+        lambda mod, inp, out: seen.append(inp[0].shape[1])
+    )
     with torch.no_grad():
         a = model.forward_prefix(x, 16)
+    handle.remove()
+    assert seen == [16], f"prefix path processed {seen} timesteps instead of 16"
+
+    with torch.no_grad():
         b = model.forward_prefix(x_perturbed, 16)
-        c = model(x[:, :16])          # feeding a truncated window directly
+        c = model.forward_positions(x, [15])[:, 0]   # full-window readout at t = 15
 
     assert torch.allclose(a, b, atol=1e-6), "prefix prediction depends on future samples"
-    assert torch.allclose(a, c, atol=1e-6), "prefix readout disagrees with truncated input"
+    assert torch.allclose(a, c, atol=1e-6), "truncated readout disagrees with the full-window one"
 
 
 # --------------------------------------------------------------------------------------
@@ -616,6 +626,194 @@ def test_safe_extract_rejects_escaping_paths() -> None:
         assert (dest / "good.txt").is_file()
         assert (dest / "nested" / "also_good.txt").is_file()
         assert not (td / "escaped.txt").exists(), "zip-slip entry was extracted"
+
+
+# --------------------------------------------------------------------------------------
+# 16. Input guards added after the code review
+# --------------------------------------------------------------------------------------
+def test_forward_positions_rejects_out_of_range() -> None:
+    """Negative readout positions must raise instead of wrapping to the last timestep.
+
+    torch indexing treats -1 as "last element", so an unchecked negative position would
+    silently return a full-window prediction while claiming to be a prefix one.
+    """
+    import torch
+    from models import TransformerClassifier
+
+    model = TransformerClassifier(d_model=16, n_heads=4, depth=1, dropout=0.0,
+                                  mask_mode="causal", pos_mode="sin", max_len=8)
+    model.eval()
+    x = torch.randn(2, 8, 9)
+    for bad in (-1, 8, 100):
+        try:
+            model.forward_positions(x, [bad])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"position {bad} should have raised")
+    # an empty list used to become a float index tensor and fail with an opaque IndexError
+    try:
+        model.forward_positions(x, [])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an empty position list should raise")
+    assert model.forward_positions(x, [0, 7]).shape == (2, 2, 6)
+
+
+def test_summary_features_rejects_invalid_prefix() -> None:
+    """The hand-made features must validate k instead of returning NaNs for k = 0."""
+    import numpy as np
+    from models import summary_features
+
+    x = np.random.default_rng(0).normal(size=(4, 16, 9)).astype(np.float32)
+    for bad in (0, -3, 17):
+        try:
+            summary_features(x, bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"k={bad} should have raised")
+    assert summary_features(x, 8).shape == (4, 45)
+
+
+def test_cli_rejects_degenerate_training_parameters() -> None:
+    """--epochs 0 would leave no trained weights to load; it must be rejected up front."""
+    import contextlib
+    import io
+
+    from train import parse_args
+
+    for bad in (["--epochs", "0"], ["--patience", "0"], ["--batch-size", "0"],
+                ["--frac", "0"], ["--frac", "1.5"]):
+        try:
+            # argparse prints usage + error to stderr; that is expected here, not noise.
+            with contextlib.redirect_stderr(io.StringIO()):
+                parse_args(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(f"arguments {bad} should have been rejected")
+    ok = parse_args(["--epochs", "1", "--frac", "0.5"])
+    assert ok.epochs == 1 and ok.frac == 0.5
+
+
+def test_subject_split_accepts_exactly_enough_subjects() -> None:
+    """n_val+2 subjects is exactly enough for a subject-wise split (both ends are dropped)."""
+    import numpy as np
+    import data as D
+
+    n = 60
+    x = np.zeros((n, 4, 2), dtype=np.float32)
+    y = np.zeros(n, dtype=np.int64)
+    s = np.repeat([1, 2, 3, 4, 5, 6], 10).astype(np.int64)
+    xtr, _, str_, xva, _, sva = D.split_train_val(x, y, s, n_val_subjects=4)
+    assert len(np.unique(sva)) == 4
+    assert len(np.unique(str_)) == 2
+    assert len(xtr) + len(xva) == n
+
+
+def test_download_archive_check_detects_truncation() -> None:
+    """A truncated cached archive must be rejected so the downloader retries it."""
+    import importlib.util
+    import tempfile
+    import zipfile
+    from pathlib import Path as P
+
+    mod_path = P(__file__).resolve().parents[1] / "data" / "download.py"
+    spec = importlib.util.spec_from_file_location("dl_module2", mod_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    with tempfile.TemporaryDirectory() as td:
+        good = P(td) / "good.zip"
+        with zipfile.ZipFile(good, "w") as zf:
+            zf.writestr("a.txt", "ok")
+        assert mod._archive_ok(good)
+
+        bad = P(td) / "bad.zip"
+        bad.write_bytes(b"PK\x03\x04 truncated garbage")
+        assert not mod._archive_ok(bad)
+
+
+# --------------------------------------------------------------------------------------
+# 17. The attention diagnostics must be calibrated against the uniform baseline
+# --------------------------------------------------------------------------------------
+def test_attention_diagnostics_match_the_uniform_baseline() -> None:
+    """A model with exactly uniform attention must score ratio = 1 and entropy = 1.
+
+    Regression test for the three corrections in `visualize.attention_diagnostics`: the
+    per-mask uniform lag baseline, entropy normalised by the number of keys a query can see,
+    and the self-attention baseline over the same rows. With the old code, perfectly uniform
+    causal attention scored ~0.8 and its lag profile looked like a recency bias.
+    """
+    import types
+
+    import numpy as np
+    import torch
+
+    from visualize import attention_diagnostics
+
+    t, h, n = 16, 2, 8
+    tril = torch.tril(torch.ones(t, t))
+
+    def make_stub(causal: bool):
+        def forward_with_attention(xb):
+            b = xb.shape[0]
+            base = tril if causal else torch.ones(t, t)
+            w = base / base.sum(-1, keepdim=True)          # uniform over the allowed keys
+            a = w.unsqueeze(0).unsqueeze(0).repeat(b, h, 1, 1)
+            return None, [a]
+
+        stub = types.SimpleNamespace(
+            mask_mode="causal" if causal else "none",
+            forward_with_attention=forward_with_attention,
+        )
+        stub.blocks = [types.SimpleNamespace(attn=types.SimpleNamespace(n_heads=h))]
+        return stub
+
+    x = np.zeros((n, t, 9), dtype=np.float32)
+    for causal in (True, False):
+        diag = attention_diagnostics(make_stub(causal), x)
+        assert diag["n_windows"] == n
+        for head in diag["heads"]:
+            assert abs(head["norm_entropy"] - 1.0) < 1e-5, head["norm_entropy"]
+            assert abs(head["self_weight"] / head["self_weight_uniform"] - 1.0) < 1e-5
+        ratio = np.asarray(diag["lag_ratio"])
+        assert np.allclose(ratio, 1.0, atol=1e-5), ratio.max()
+
+
+# --------------------------------------------------------------------------------------
+# 18. Masking is dtype-safe and rejects queries with no allowed key
+# --------------------------------------------------------------------------------------
+def test_masking_is_dtype_safe_and_rejects_empty_rows() -> None:
+    """float16 must not overflow on the mask fill, and a fully masked row must raise.
+
+    `-1e9` cannot be represented in float16 (max magnitude 65504), so a perfectly valid
+    causal mask raised "value cannot be converted to type c10::Half without overflow".
+    The fill is now `torch.finfo(dtype).min`.
+    """
+    import torch
+
+    from attention import causal_mask, scaled_dot_product_attention
+
+    q = torch.randn(1, 1, 4, 4, dtype=torch.float16)
+    k, v = torch.randn_like(q), torch.randn_like(q)
+    out, w = scaled_dot_product_attention(q, k, v, causal_mask(4))
+    assert out.dtype == torch.float16
+    assert bool(torch.isfinite(out).all())
+    assert torch.allclose(w.sum(-1).float(), torch.ones(1, 1, 4), atol=1e-2)
+
+    # A query that may attend to nothing has no valid distribution; returning uniform
+    # weights over forbidden positions would be silently wrong.
+    mask = torch.ones(3, 3, dtype=torch.bool)
+    mask[0, :] = False
+    q32 = torch.randn(1, 1, 3, 4)
+    try:
+        scaled_dot_product_attention(q32, torch.randn_like(q32), torch.randn_like(q32), mask)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a fully masked query row should raise")
 
 
 # --------------------------------------------------------------------------------------

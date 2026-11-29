@@ -9,6 +9,7 @@
 #   QUICK=1 bash run_experiment.sh      # tiny version for checking the plumbing (~5 min)
 #   DEVICE=cuda bash run_experiment.sh  # use a GPU
 #   SEEDS="0 1 2" bash run_experiment.sh
+#   PLAN=1 QUICK=1 bash run_experiment.sh  # print the resolved settings, train nothing
 #
 # The grid is deliberately small. The assignment says a well-executed comparison of two or
 # three methods is worth more than a superficial test of many variants.
@@ -17,16 +18,24 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PY=${PY:-.venv/bin/python}
-OUT=${OUT:-runs/main}
 DEVICE=${DEVICE:-auto}
 DEV="--device $DEVICE"
 
 if [ "${QUICK:-0}" = "1" ]; then
+  # Quick runs use a DIFFERENT output directory. The run id does not contain the epoch count,
+  # but the effective configuration (and therefore the reuse check) does, so a quick run would
+  # otherwise land on the same path as a full run and the two would reject each other.
+  OUT=${OUT:-runs/quick}
+  # Quick runs must not overwrite the full experiment's tables and figures: one seed at four
+  # epochs is a plumbing test, not a result.
+  RES=${RES:-results_quick}
   SEEDS="${SEEDS:-0}"
   SEEDS3="${SEEDS3:-0}"
   EPOCHS="${EPOCHS:-4}"
   FRACS="${FRACS:-0.10 1.00}"
 else
+  OUT=${OUT:-runs/main}
+  RES=${RES:-results}
   # 3 seeds by default: that is what the shipped results and the report use, so a fresh
   # run reproduces them rather than silently producing a different (5-seed) table.
   # NOTE: the headline comparison (E1) uses SEEDS; every other multi-seed group uses SEEDS3.
@@ -36,6 +45,17 @@ else
   SEEDS3="${SEEDS3:-0 1 2}"
   EPOCHS="${EPOCHS:-30}"
   FRACS="${FRACS:-0.05 0.10 0.25 0.50 1.00}"
+fi
+
+if [ "${PLAN:-0}" = "1" ]; then
+  # Print the resolved plan instead of training. Useful to check what a QUICK or seeded run
+  # would do, and to confirm that quick and full runs write to different directories.
+  echo "OUT=$OUT"
+  echo "RES=$RES"
+  echo "EPOCHS=$EPOCHS"
+  echo "SEEDS='$SEEDS'  SEEDS3='$SEEDS3'  FRACS='$FRACS'"
+  echo "capacity experiment (E6, 60 epochs): $([ "${QUICK:-0}" = "1" ] && echo skipped || echo included)"
+  exit 0
 fi
 
 run() {
@@ -118,19 +138,23 @@ banner "E6  capacity (optional, slow): does a wider transformer close the gap?"
 # 4x more parameters and 2-3x more training time. Included because a reviewer will ask
 # whether the gap in E1 is a capacity artefact. Expect it to help, but to cost far more
 # compute than the CNN; that trade-off is itself a result.
-for s in $SEEDS3; do
-  run --model transformer --mask none --d-model 128 --n-heads 8 --d-ff 256 \
-      --lr 5e-4 --epochs 60 --patience 15 --seed "$s"
-done
+# E6 is the slowest group (60 epochs on a 4x wider model) and has no role in a plumbing test,
+# so quick mode skips it instead of honouring its hard-coded 60 epochs.
+if [ "${QUICK:-0}" != "1" ]; then
+  for s in $SEEDS3; do
+    run --model transformer --mask none --d-model 128 --n-heads 8 --d-ff 256 \
+        --lr 5e-4 --epochs 60 --patience 15 --seed "$s"
+  done
+fi
 
 # --------------------------------------------------------------------------------------
 banner "Finish: aggregate results and draw figures (E5 needs no run of its own)"
-"$PY" src/evaluate.py --runs "$OUT" --out results --min-seeds 1
+"$PY" src/evaluate.py --runs "$OUT" --out "$RES" --min-seeds 1
 
 cat <<EOF
 
-Done. Numbers:  results/results.md
-      Figures:  results/*.png  (also .pdf for the report)
+Done. Numbers:  $RES/results.md
+      Figures:  $RES/*.png  (also .pdf for the report)
       Attention examples:
         $PY src/visualize.py --ckpt $OUT/ckpt/<run_id>__seed0.pt
 EOF

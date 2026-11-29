@@ -5,8 +5,9 @@ WHY THIS FILE EXISTS
 --------------------
 The assignment's demonstration variant asks for the algorithm to be inspectable ("krokování
 algoritmu", "vizualizace vnitřního stavu"), and the oral defence may ask you to explain any
-number the model produced. This script prints every intermediate quantity for one real test
-window, following the same order as the lecture slides:
+number the model produced. This script prints the key intermediate quantities for one real
+test window -- in detail for the first block, summarised for the rest -- following the same
+order as the lecture slides:
 
     input -> token embedding -> + positional encoding
           -> [ LayerNorm -> Q,K,V -> scores -> mask -> softmax -> weighted values -> W_O ]
@@ -57,7 +58,7 @@ def pick_window(x: np.ndarray, y: np.ndarray, class_name: str | None, index: int
 
 @torch.no_grad()
 def step_through(model, window: np.ndarray, head: int = 0) -> dict:
-    """Run one window through the model manually, keeping every intermediate tensor.
+    """Run one window through the model manually, keeping the first block's intermediates.
 
     We deliberately do NOT call model(window): the point is to reproduce the forward pass
     so that each quantity can be printed and checked against the formulas.
@@ -223,7 +224,14 @@ def save_figure(out: dict, true_label: int, head: int, path: Path) -> None:
     ax.set_yticks([])
 
     ax = axes[0, 1]
-    im = ax.imshow(w[head], cmap="viridis", aspect="auto", vmin=0)
+    # Same contrast rule as in visualize.py: the causal first row is degenerate (weight 1.0),
+    # so it must not set the colour scale for everything else.
+    # A causal model's first query attends only to itself, so its weight is 1.0; detect that
+    # case instead of assuming it, because the same code also explains bidirectional models.
+    pool = w[head][1:].ravel() if (w[head][0] == 1.0).any() else w[head].ravel()
+    pool = pool[pool > 0]
+    vmax = float(np.percentile(pool, 99)) if pool.size else 1.0
+    im = ax.imshow(w[head], cmap="viridis", aspect="auto", vmin=0, vmax=vmax)
     ax.set_title(f"attention weights, head {head + 1}", fontsize=9)
     ax.set_xlabel("key timestep")
     ax.set_ylabel("query timestep")
@@ -270,7 +278,8 @@ def main() -> int:
               f"          train one with run_demo.sh, or pass --ckpt")
         return 1
 
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    from utils import load_checkpoint
+    ckpt = load_checkpoint(ckpt_path)
     cfg = ckpt["config"]
     model = M.build_model("transformer", cfg)
     model.load_state_dict(ckpt["state_dict"])

@@ -9,14 +9,17 @@ The whole point of the project is a *fair* comparison, so every model:
   * is evaluated with the same metrics     (accuracy, macro-F1)
   * reports its parameter count and training time
 
-and every model implements the same three methods:
+The three neural models share one interface:
 
     forward(x)               -> logits (B, 6)              normal prediction
     forward_prefix(x, k)     -> logits (B, 6)              prediction from the FIRST k samples
     count_params()           -> int                        trainable parameters
 
-`forward_prefix` is what makes the early-classification experiment possible: instead of
-using all 128 timesteps, ask the model after 16, 32, 48 ... samples.
+The two classical baselines are not torch modules and expose
+`predict(x, k=None) -> labels` and `count_params()` instead; `train.py` branches on the model
+name for those. Either way, the k-prefix path is what makes the early-classification
+experiment possible: instead of using all 128 timesteps, ask the model after 16, 32, 48 ...
+samples.
 
 Model families:
     Transformer  -- attention over timesteps            (the subject of the project)
@@ -28,7 +31,6 @@ Model families:
 
 from __future__ import annotations
 
-import math
 
 import numpy as np
 import torch
@@ -137,8 +139,19 @@ class TransformerClassifier(nn.Module):
         """
         if self.mask_mode != "causal":
             raise RuntimeError("forward_positions is only meaningful with mask_mode='causal'")
+        if len(positions) == 0:
+            # An empty list becomes a FLOAT tensor in torch.as_tensor, which then fails with
+            # "tensors used as indices must be long, int, byte or bool" -- an opaque error
+            # for what is simply a caller mistake.
+            raise ValueError("positions must contain at least one readout position")
+        n = x.size(1)
+        # Validate like forward_prefix does: a negative index would wrap around in torch
+        # and silently read the last position instead of raising.
+        for p in positions:
+            if not isinstance(p, int) or isinstance(p, bool) or not (0 <= p < n):
+                raise ValueError(f"readout position must be in [0, {n - 1}], got {p!r}")
         h, _ = self._encode(x)
-        idx = torch.as_tensor(positions, device=h.device)
+        idx = torch.as_tensor(positions, dtype=torch.long, device=h.device)
         return self.head(h[:, idx])          # (B, K, 6)
 
     def forward_prefix(self, x: torch.Tensor, k: int) -> torch.Tensor:
@@ -151,15 +164,16 @@ class TransformerClassifier(nn.Module):
         if not isinstance(k, int) or isinstance(k, bool):
             raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
         if not (1 <= k <= x.size(1)):
-            # k = 0 is the dangerous case: x[:, :0, :] is empty, but the causal readout would
-            # index position -1 and silently return the FULL-window prediction. Fail loudly.
+            # k = 0 would slice an empty tensor; fail loudly rather than deep inside the GRU.
             raise ValueError(
                 f"prefix length k must be in [1, {x.size(1)}], got {k}"
             )
-        if self.mask_mode == "causal":
-            # Exact: the causal mask guarantees position k-1 never saw timesteps k..T-1.
-            return self.forward_positions(x, [k - 1])[:, 0]
-        # Bidirectional model: truncate the input and pool over what is left.
+        # Truncate in BOTH cases. For a causal model, reading the last position of x[:, :k] is
+        # exactly the value of position k-1 of the full window -- that is what the mask
+        # guarantees -- but it computes k timesteps instead of T. Measured on the shipped
+        # checkpoint, the two paths are bit-identical for k = 16..128, so this is a pure
+        # compute saving. (The full-window readout is still available via forward_positions,
+        # which the anytime loss needs.)
         return self.forward(x[:, :k])
 
     def forward_with_attention(self, x: torch.Tensor):
@@ -218,8 +232,8 @@ class CNN1D(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         h = x.transpose(1, 2)                   # (B, T, 9) -> (B, 9, T)
-        h = self.features(h)                    # (B, 64, T/4)
-        h = self.pool(h).squeeze(-1)            # (B, 64)
+        h = self.features(h)                    # (B, 96, T/4)
+        h = self.pool(h).squeeze(-1)            # (B, 96)
         return self.head(self.drop(h))
 
     # Two MaxPool1d(2) layers halve the length twice, so fewer than 4 timesteps would leave
@@ -280,8 +294,7 @@ class GRUClassifier(nn.Module):
         if not isinstance(k, int) or isinstance(k, bool):
             raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
         if not (1 <= k <= x.size(1)):
-            # k = 0 is the dangerous case: x[:, :0, :] is empty, but the causal readout would
-            # index position -1 and silently return the FULL-window prediction. Fail loudly.
+            # k = 0 would slice an empty tensor; fail loudly rather than deep inside the GRU.
             raise ValueError(
                 f"prefix length k must be in [1, {x.size(1)}], got {k}"
             )
@@ -310,6 +323,8 @@ def summary_features(x: np.ndarray, k: int | None = None) -> np.ndarray:
     x: (N, T, C) numpy, k: use only the first k timesteps (for early classification).
     """
     if k is not None:
+        if not isinstance(k, int) or isinstance(k, bool) or not (1 <= k <= x.shape[1]):
+            raise ValueError(f"prefix length k must be in [1, {x.shape[1]}], got {k!r}")
         x = x[:, :k, :]
     feats = np.stack(
         [

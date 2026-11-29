@@ -36,10 +36,11 @@ CLASS_NAMES = [
 def set_seed(seed: int) -> None:
     """Seed Python, NumPy and PyTorch with the same number.
 
-    Note for the report: full bit-exact determinism on GPU is not guaranteed by cuDNN, but
-    on CPU (the SFC VM) the same seed does reproduce the same numbers. We therefore log the
-    seed with every run, and every experiment is run several times so that the *spread*
-    across seeds is reported instead of pretending one run is the truth.
+    Determinism is only approximate: CPU runs with the same seed reproduce the reported
+    metrics (accuracy, F1, confusion matrix) exactly, but PyTorch reduces over threads in a
+    non-deterministic order, so per-epoch loss values can differ in the fourth decimal. On a
+    GPU, cuDNN gives no bit-exactness guarantee at all. We therefore log the seed with every
+    run and report the spread over several seeds instead of pretending one run is the truth.
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -99,7 +100,7 @@ def run_id_from(cfg: dict) -> str:
 
     Grouping runs by this id is what lets evaluate.py compute the mean over the seeds of the
     same configuration. Example:
-        transformer_causal_sin_h4_d2_frac1.00_val_subject_anytime
+        transformer_causal_pe-sin_h4_d2_dm64_frac1.00_val-subject_anytime
     """
     parts = [cfg["model"]]
     if cfg["model"] == "transformer":
@@ -119,7 +120,7 @@ def run_id_from(cfg: dict) -> str:
         if cfg.get("anytime_loss"):
             parts.append("anytime")
     elif cfg["model"] == "gru":
-        parts.append(f"h{cfg.get('gru_hidden', 64)}")
+        parts.append(f"h{cfg.get('gru_hidden', 128)}")
     parts += [f"frac{cfg['frac']:.2f}", f"val-{cfg['val_mode']}"]
     return "_".join(parts)
 
@@ -260,6 +261,28 @@ def paired_stats(a: list[float], b: list[float], n_boot: int = 10000,
         "n": n,
         "p_signflip": float(p),
     }
+
+
+def load_checkpoint(path: str | Path, map_location: str = "cpu") -> dict:
+    """Load a checkpoint, preferring torch's safe `weights_only=True` path.
+
+    The state dict, config and scaler statistics are plain tensors/numbers, so the safe
+    loader accepts them. Checkpoints written before the scaler was stored as lists contain
+    numpy arrays, which `weights_only=True` refuses; those files are produced by this project,
+    so a fallback is acceptable, but it says so explicitly.
+    """
+    try:
+        return torch.load(path, map_location=map_location, weights_only=True)
+    except Exception as exc:                # noqa: BLE001
+        # Only the known legacy format (numpy arrays for mean/std, written before the scaler
+        # was stored as lists) may take the unsafe path. Anything else -- a corrupted file, a
+        # pickle that references an unexpected global -- is re-raised instead of being loaded
+        # with arbitrary-code execution enabled.
+        if "numpy" not in str(exc).lower():
+            raise
+        print(f"[checkpoint] {Path(path).name}: legacy checkpoint (numpy scaler statistics); "
+              f"falling back to weights_only=False -- only do this for files you trust")
+        return torch.load(path, map_location=map_location, weights_only=False)
 
 
 class Timer:

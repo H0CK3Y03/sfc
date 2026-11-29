@@ -30,6 +30,16 @@ if [ -z "$LOGIN" ]; then
   echo "usage: bash make_submission.sh <login>    (e.g. bash make_submission.sh xlogin00)" >&2
   exit 2
 fi
+# Validate before the name is used in `rm -f`: an empty, absolute or path-like argument
+# must never become a deletion target.
+if ! printf '%s' "$LOGIN" | grep -Eq '^[a-z][a-z0-9]{4,}$'; then
+  echo "error: login '$LOGIN' does not look like a school login (lowercase letters/digits)" >&2
+  exit 2
+fi
+if ! printf '%s' "$VARIANT" | grep -Eq '^[0-9]+$'; then
+  echo "error: VARIANT '$VARIANT' must be a number" >&2
+  exit 2
+fi
 
 NAME="${VARIANT}-${LOGIN}.zip"
 
@@ -44,6 +54,7 @@ rm -f "$NAME"
 zip -r -9 "$NAME" . \
   -x ".venv/*" \
   -x "runs/*" \
+  -x "results_quick/*" \
   -x "data/raw/*" \
   -x "presentations/*" \
   -x "assignment.txt" \

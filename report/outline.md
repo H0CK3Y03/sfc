@@ -71,7 +71,7 @@ Mention the class balance (~17 % per class) so accuracy is a meaningful number.
 
 * `src/attention.py`: the mechanism written by hand, ~40 lines; `nn.MultiheadAttention`
   used only as a test reference;
-* the 20 tests and what each proves (a table is a good use of space here);
+* the 27 tests and what each proves (a table is a good use of space here);
 * the two readouts: mean-pool (bidirectional) vs last position (causal);
 * the anytime objective: loss evaluated at positions 15, 31, …, 127 so one model serves
   several latencies.
@@ -81,7 +81,8 @@ Mention the class balance (~17 % per class) so accuracy is a meaningful number.
 Table of models with parameter counts; the fairness rules (same data, splits and metrics
 for all models; one AdamW budget shared by the three neural models, the baselines have
 none); 3 seeds for every stochastic model (SEEDS=... for more); early stopping on
-validation macro-F1; test evaluated once.
+validation macro-F1; test held out until training ends, then evaluated once (final metrics
+and the prefix curve).
 
 Experiments:
 
@@ -101,8 +102,8 @@ Everything is produced by `bash run_experiment.sh` and aggregated by `src/evalua
 
 * **Table 1** (`results/results.md`, full-data rows): the headline comparison, mean ± std
   over 3 seeds for the stochastic models (single runs for the deterministic baselines), with
-  parameter counts and training time. Six rows: CNN, transformer
-  causal+anytime, transformer no-PE, GRU, transformer bidirectional, logistic regression.
+  parameter counts and training time. Six rows: CNN, transformer causal+anytime, GRU,
+  transformer bidirectional, logistic regression, majority class.
 * **Table 2**: data efficiency (5 / 10 / 25 / 50 / 100 % of the training windows, two models).
 * **Table 3**: ablations — no PE, 1 head, depth 1, depth 3, d_model 128 — each as Δ against
   the baseline transformer.
@@ -124,10 +125,11 @@ Everything is produced by `bash run_experiment.sh` and aggregated by `src/evalua
    transformer, and with twice the seed-to-seed variance.
 2. **The gap is not capacity.** Nearly five times the CNN's parameters (266 k vs 54 k) buys ~1
    point. One head performs like four; depth changes are within noise.
-3. **Attention was not learned selectively.** Entropy 0.94–0.99 (uniform) for the
-   bidirectional model, 0.78 (recency profile) for the causal one; removing positional
-   encoding did not hurt. Together these say the transformer degenerated into
-   bag-of-timesteps pooling on this task.
+3. **Attention is only mildly selective.** Entropy 0.77–0.84 (causal) and 0.80–0.87
+   (bidirectional) on a scale where uniform = 1.0, measured over the whole test set against
+   the exact uniform baseline; the causal heads show only a weak recency bias (1.1–1.3×
+   uniform at short lags, 0.4–0.7× beyond lag 64). Removing positional encoding did not hurt.
+   Together these say the transformer behaves like bag-of-timesteps pooling on this task.
 
 4. **The one reliable design win is the anytime objective, not attention and not the
    mask.** causal-only 0.880 ± 0.018 vs causal+anytime 0.900 ± 0.020 (+2.0, positive in
@@ -136,7 +138,7 @@ Everything is produced by `bash run_experiment.sh` and aggregated by `src/evalua
    fourth headline finding.
 
 Plus the one positive result for the transformer: the exact early-classification curve,
-82 % from 0.32 s, from a single causal model.
+85 % (three-seed mean) from 0.32 s, from a single causal model.
 
 Describe each figure with its *finding*, not its axes ("the CNN reaches 90 % with 296
 windows and stays there; the transformer gains a point per doubling and is still behind at

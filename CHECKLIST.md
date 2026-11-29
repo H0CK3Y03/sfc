@@ -17,7 +17,7 @@ transformer implemented by hand and compared against three baselines.
 | clearly formulated goal / question to answer | `README.md` §intro; `report/outline.md` §1 |
 | variant 1 — mechanism visible in own source code | `src/attention.py` (Q/K/V, scaling, softmax, heads, masking, PE) |
 | variant 2 — practical application | `src/data.py`, `src/train.py`, `src/models.py` |
-| variant 3 — comparison under comparable conditions | `run_experiment.sh` (E1–E5), `src/evaluate.py` |
+| variant 3 — comparison under comparable conditions | `run_experiment.sh` (E1–E9), `src/evaluate.py` |
 | reference solution for comparison | CNN, GRU, logistic regression, majority class |
 | own contribution is identifiable | hand-written attention + anytime objective + causal early classification + leakage experiment |
 
@@ -28,10 +28,10 @@ transformer implemented by hand and compared against three baselines.
 | program is functional and runnable | `install.sh`, `run_demo.sh` |
 | own implementation of the studied mechanism | `src/attention.py`, ~40 lines of real code |
 | existing implementation used only as reference, and marked | `torch.nn.MultiheadAttention` in `tests/test_attention.py` only |
-| verification of correctness | 20 tests, incl. numerical equality with PyTorch, the scaler-order regression and input validation |
+| verification of correctness | 27 tests, incl. numerical equality with PyTorch, the scaler-order regression and input validation |
 | input data and parameters can be set/loaded | `src/train.py --help` (25 parameters) |
 | progress/results displayed clearly | `results/*.png`, `runs/*.json`, console summary |
-| step-by-step inspection of the algorithm | `src/explain.py` (prints every intermediate for one window), attention maps (`src/visualize.py`), `describe_shapes()` |
+| step-by-step inspection of the algorithm | `src/explain.py` (prints the key intermediates for one window), attention maps (`src/visualize.py`), `describe_shapes()` |
 | change of important parameters | `--d-model --n-heads --depth --mask --pos-encoding --frac ...` |
 | convergence observable | `fig_training_curves`, per-epoch history in every JSON |
 | repetition with different initial conditions | 3 seeds for every stochastic model (more via `SEEDS=...`); the deterministic baselines are run once |
@@ -42,7 +42,7 @@ transformer implemented by hand and compared against three baselines.
 | shortened experiment variant | `QUICK=1 bash run_experiment.sh`, demo is ~2 min |
 | data downloaded automatically, source documented | `data/download.py`, sha256 recorded in `PROVENANCE.txt` |
 | Python (as required) | Python 3.9+, PyTorch |
-| runs in the SFC Ubuntu VM | CPU-only PyTorch wheel, no GPU required |
+| runs in the SFC Ubuntu VM | **not yet verified inside the VM image** — CPU-only PyTorch, no GPU and no root required (see README §10); run `install.sh` there before submitting |
 | libraries cited | `README.md` §12, `requirements.txt` |
 
 ## Experimental evaluation

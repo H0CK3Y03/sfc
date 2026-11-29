@@ -1,0 +1,9 @@
+# Cross-platform line endings: store LF in the repository and check it out as LF.
+# Without this, `core.autocrlf=true` rewrites the shell scripts with CRLF on checkout and
+# they fail with "/bin/bash^M: bad interpreter" on Linux, which is exactly the grading
+# environment.
+* text=auto eol=lf
+*.sh  text eol=lf
+*.py  text eol=lf
+*.md  text eol=lf
+*.tex text eol=lf
