@@ -28,6 +28,16 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+
+# Readability: these figures are shrunk to column width in the report.
+matplotlib.rcParams.update({
+    "font.size": 10,
+    "axes.titlesize": 11,
+    "axes.labelsize": 10,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+    "legend.fontsize": 9,
+})
 import numpy as np
 import torch
 
@@ -46,27 +56,36 @@ def load_checkpoint(path: str | Path):
     return model, cfg, ckpt
 
 
-def get_test_windows(data_dir: str, cfg: dict, batch: int = 512):
-    """Load the official test split, normalised with TRAIN statistics (same as training).
+def get_test_windows(data_dir: str, cfg: dict, ckpt: dict | None = None,
+                     batch: int = 512):
+    """Load the official test split, normalised exactly as the checkpoint was trained.
 
-    The normalisation must match the training run exactly, otherwise the attention maps
-    would show the effect of a distribution shift instead of the learned behaviour.
-    `D.prepare` is the same function the training script uses, so the transform is
-    identical by construction. (The subsampling fraction does not affect it: the scaler is
-    fitted before subsampling.)
+    The normalisation must match the training run, otherwise the attention maps show the
+    effect of a distribution shift instead of the learned behaviour. The checkpoint stores
+    the mean/std it was trained with, and those are the authoritative statistics: a model
+    trained on 20 % of the data was standardised with that subset's statistics, not with the
+    statistics of the full training split. Only if an old checkpoint has no stored statistics
+    do we reproduce the run's data fraction and seed, which regenerates the same subset and
+    therefore the same scaler.
     """
-    prep = D.prepare(data_dir, val_mode=cfg["val_mode"],
-                     n_val_subjects=cfg.get("n_val_subjects", 4), frac=1.0, seed=0)
-    x_te, y_te, _ = prep["test"]
+    if ckpt is not None and "mean" in ckpt and "std" in ckpt:
+        x_te, y_te, _ = D.load_test(data_dir, ckpt["mean"], ckpt["std"])
+    else:
+        prep = D.prepare(data_dir, val_mode=cfg["val_mode"],
+                         n_val_subjects=cfg.get("n_val_subjects", 4),
+                         frac=cfg.get("frac", 1.0), seed=cfg.get("seed", 0))
+        x_te, y_te, _ = prep["test"]
     return x_te, y_te, x_te[:batch]
 
 
 def fig_attention_maps(model, x_te: np.ndarray, y_te: np.ndarray, cfg: dict,
                        out_dir: Path) -> None:
     """Grid: rows = activity classes, columns = heads. Layer 0 (closest to the input)."""
-    # first test window of three visually different activities
+    # Two visually different activities are enough: three rows of four heads made every
+    # panel too small to read when the figure is scaled to a report column.
+    classes = (0, 3)                           # WALKING, SITTING
     picks = []
-    for cls in (0, 3, 5):                      # WALKING, SITTING, LAYING
+    for cls in classes:
         idx = int(np.flatnonzero(y_te == cls)[0])
         picks.append(idx)
 
@@ -80,19 +99,19 @@ def fig_attention_maps(model, x_te: np.ndarray, y_te: np.ndarray, cfg: dict,
     n_rows = len(picks)
 
     fig, axes = plt.subplots(n_rows, n_heads,
-                             figsize=(2.6 * n_heads, 2.4 * n_rows + 0.6), squeeze=False)
-    for r, (idx, cls) in enumerate(zip(picks, (0, 3, 5))):
+                             figsize=(3.0 * n_heads, 3.0 * n_rows + 0.8), squeeze=False)
+    for r, (idx, cls) in enumerate(zip(picks, classes)):
         for h in range(n_heads):
             ax = axes[r, h]
             ax.imshow(attn[r, h], cmap="viridis", aspect="auto", vmin=0)
             if r == 0:
-                ax.set_title(f"head {h + 1}", fontsize=9)
+                ax.set_title(f"head {h + 1}")
             if h == 0:
-                ax.set_ylabel(f"{CLASS_NAMES[cls]}\nquery timestep", fontsize=7)
-            ax.set_xlabel("key timestep", fontsize=7)
-            ax.tick_params(labelsize=6)
+                ax.set_ylabel(f"{CLASS_NAMES[cls]}\nquery timestep", fontsize=9)
+            ax.set_xlabel("key timestep")
+            ax.tick_params(labelsize=8)
     mode = cfg["mask"] + ", " + cfg["pos_encoding"] + " PE"
-    fig.suptitle(f"Attention weights, layer 1 ({mode})", fontsize=10)
+    fig.suptitle(f"Attention weights, layer 1 ({mode})", fontsize=12)
     fig.tight_layout()
     for ext in ("png", "pdf"):
         fig.savefig(out_dir / f"fig_attention_maps.{ext}", dpi=160, bbox_inches="tight")
@@ -113,7 +132,7 @@ def fig_attention_lags(model, x_batch: np.ndarray, cfg: dict, out_dir: Path) -> 
 
     t = xb.shape[1]
     lags = np.arange(0, t)                     # 0 = self, k = k timesteps back
-    fig, ax = plt.subplots(figsize=(6, 4))
+    fig, ax = plt.subplots(figsize=(7.0, 4.2))
 
     for h, attn in enumerate(attn_maps[0].mean(dim=0)):   # (T, T) averaged over batch
         a = attn.numpy()
@@ -126,7 +145,7 @@ def fig_attention_lags(model, x_batch: np.ndarray, cfg: dict, out_dir: Path) -> 
     ax.set_ylabel("share of attention mass")
     ax.set_title(f"Attention profile by lag ({cfg['mask']} mask)")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=7)
+    ax.legend(loc="upper right")
     for ext in ("png", "pdf"):
         fig.savefig(out_dir / f"fig_attention_lags.{ext}", dpi=160, bbox_inches="tight")
     plt.close(fig)
@@ -205,7 +224,7 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     model, cfg, ckpt = load_checkpoint(args.ckpt)
-    x_te, y_te, x_batch = get_test_windows(args.data_dir, cfg)
+    x_te, y_te, x_batch = get_test_windows(args.data_dir, cfg, ckpt)
 
     print(f"[visualize] {Path(args.ckpt).name}")
     print(f"[visualize] mask={cfg['mask']}  heads={cfg['n_heads']}  depth={cfg['depth']}  "
@@ -216,7 +235,9 @@ def main() -> int:
     attention_stats(model, x_batch, cfg, out_dir)
 
     if "mean" in ckpt:
-        print("[visualize] checkpoint carries its own normalisation statistics")
+        print("[visualize] inputs standardised with the checkpoint's own mean/std")
+    else:
+        print("[visualize] checkpoint has no stored statistics; reproduced its data fraction")
     return 0
 
 

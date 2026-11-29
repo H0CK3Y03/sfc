@@ -27,8 +27,13 @@ if [ "${QUICK:-0}" = "1" ]; then
   EPOCHS="${EPOCHS:-4}"
   FRACS="${FRACS:-0.10 1.00}"
 else
-  SEEDS="${SEEDS:-0 1 2 3 4}"   # 5 seeds for the headline comparison
-  SEEDS3="${SEEDS3:-0 1 2}"     # 3 seeds for the secondary experiments (cheaper)
+  # 3 seeds by default: that is what the shipped results and the report use, so a fresh
+  # run reproduces them rather than silently producing a different (5-seed) table.
+  # NOTE: the headline comparison (E1) uses SEEDS; every other multi-seed group uses SEEDS3.
+  # To extend ALL groups to five seeds you must set BOTH:
+  #   SEEDS="0 1 2 3 4" SEEDS3="0 1 2 3 4" bash run_experiment.sh
+  SEEDS="${SEEDS:-0 1 2}"
+  SEEDS3="${SEEDS3:-0 1 2}"
   EPOCHS="${EPOCHS:-30}"
   FRACS="${FRACS:-0.05 0.10 0.25 0.50 1.00}"
 fi
@@ -49,7 +54,7 @@ for s in 0; do
 done
 
 # --------------------------------------------------------------------------------------
-banner "E1  headline comparison: 4 models x 5 seeds"
+banner "E1  headline comparison: 4 models x $(echo $SEEDS | wc -w) seeds"
 # transformer (bidirectional, encoder), transformer (causal + anytime loss), CNN, GRU
 for s in $SEEDS; do
   run --model transformer --mask none          --seed "$s"
@@ -96,6 +101,12 @@ for s in $SEEDS3; do
 done
 
 # --------------------------------------------------------------------------------------
+banner "E9  cosine-only positional encoding (does the sin/cos quadrature matter?)"
+for s in $SEEDS3; do
+  run --model transformer --mask none --pos-encoding cos --seed "$s"
+done
+
+# --------------------------------------------------------------------------------------
 banner "E7  mask vs objective: is the causal model's gain from the mask or the anytime loss?"
 # Compare with E1's causal+anytime run: same mask, without the multi-position loss.
 for s in $SEEDS3; do
@@ -113,7 +124,7 @@ for s in $SEEDS3; do
 done
 
 # --------------------------------------------------------------------------------------
-banner "E5  aggregate results and draw figures"
+banner "Finish: aggregate results and draw figures (E5 needs no run of its own)"
 "$PY" src/evaluate.py --runs "$OUT" --out results --min-seeds 1
 
 cat <<EOF

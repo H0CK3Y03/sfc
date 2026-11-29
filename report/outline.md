@@ -38,8 +38,9 @@ question, verbatim:
 > Does a small self-attention encoder beat local convolutional features for windowed
 > inertial-sensor activity recognition, and under what conditions does attention pay off?
 
-Say explicitly what would count as an answer: a statistically meaningful difference in
-test macro-F1 over 5 seeds, plus the *shape* of the data-efficiency and latency curves.
+Say explicitly what would count as an answer: a difference larger than the seed spread in
+test macro-F1 (3 seeds for the stochastic models), plus the *shape* of the data-efficiency
+and latency curves.
 
 ## 2. Method
 
@@ -70,16 +71,17 @@ Mention the class balance (~17 % per class) so accuracy is a meaningful number.
 
 * `src/attention.py`: the mechanism written by hand, ~40 lines; `nn.MultiheadAttention`
   used only as a test reference;
-* the 8 tests and what each proves (a table is a good use of space here);
+* the 20 tests and what each proves (a table is a good use of space here);
 * the two readouts: mean-pool (bidirectional) vs last position (causal);
 * the anytime objective: loss evaluated at positions 15, 31, …, 127 so one model serves
   several latencies.
 
 ## 5. Experimental design
 
-Table of models with parameter counts; the fairness rules (same data, same optimiser
-budget, same metrics); 5 seeds for the headline comparison, 3 for secondary; early
-stopping on validation macro-F1; test evaluated once.
+Table of models with parameter counts; the fairness rules (same data, splits and metrics
+for all models; one AdamW budget shared by the three neural models, the baselines have
+none); 3 seeds for every stochastic model (SEEDS=... for more); early stopping on
+validation macro-F1; test evaluated once.
 
 Experiments:
 
@@ -89,7 +91,7 @@ Experiments:
 | E2 | how much data does attention need to match a CNN? |
 | E3 | how much does a leaky window-level split inflate validation? |
 | E4 | which component matters: positional encoding, heads, depth? |
-| E5 | how many timesteps does each model need to be accurate? |
+| E5 | how many timesteps does each model need to be accurate? (computed inside every training run, not a separate job) |
 
 ## 6. Results
 
@@ -98,7 +100,8 @@ Everything is produced by `bash run_experiment.sh` and aggregated by `src/evalua
 ### Tables
 
 * **Table 1** (`results/results.md`, full-data rows): the headline comparison, mean ± std
-  over 3 seeds, with parameter counts and training time. Six rows: CNN, transformer
+  over 3 seeds for the stochastic models (single runs for the deterministic baselines), with
+  parameter counts and training time. Six rows: CNN, transformer
   causal+anytime, transformer no-PE, GRU, transformer bidirectional, logistic regression.
 * **Table 2**: data efficiency (5 / 10 / 25 / 50 / 100 % of the training windows, two models).
 * **Table 3**: ablations — no PE, 1 head, depth 1, depth 3, d_model 128 — each as Δ against
@@ -119,7 +122,7 @@ Everything is produced by `bash run_experiment.sh` and aggregated by `src/evalua
 1. **No clear accuracy win.** The CNN (0.915 ± 0.011) and the best transformer
    (0.900 ± 0.020) are within one standard deviation, at ~20× the training cost for the
    transformer, and with twice the seed-to-seed variance.
-2. **The gap is not capacity.** Four times the parameters (266 k, i.e. 5× the CNN) buys ~1
+2. **The gap is not capacity.** Nearly five times the CNN's parameters (266 k vs 54 k) buys ~1
    point. One head performs like four; depth changes are within noise.
 3. **Attention was not learned selectively.** Entropy 0.94–0.99 (uniform) for the
    bidirectional model, 0.78 (recency profile) for the causal one; removing positional
@@ -152,14 +155,15 @@ This is where most reports lose points. Cover at least:
 * **Data efficiency.** The CNN is saturated at 296 windows while the transformer rises
   ~1 point per doubling. That is the inductive-bias explanation, supported by numbers.
 * **The negative results are the interesting part.** (i) removing positional encoding did
-  not hurt; (ii) one head equals four; (iii) 4× capacity gained ~1 point. Together they say
+  not hurt; (ii) one head equals four; (iii) the wider model gained ~1 point. Together they say
   the bottleneck is data/inductive bias, not model size. Explain the mechanism: attention
   stayed near-uniform, so the model degenerated into bag-of-timesteps pooling.
 * **Leakage experiment.** It was inconclusive — the two splits differ in difficulty as well
   as overlap, so the confound cancels the effect. Report the numbers and say honestly that
   the design cannot isolate the leak. Do not conclude "leakage doesn't matter".
 * **Limitations.** One dataset, one phone position, one sampling rate, one validation
-  split, three seeds, no augmentation, no streaming implementation, no cross-validation.
+  split, three seeds per stochastic model, no augmentation, no streaming implementation, no
+  cross-validation.
   The PE result is suggestive (n = 3), not established.
 * **What does not follow.** The result does not say that transformers are "better" or
   "worse" in general, only on this data and budget. State the continuation: a larger

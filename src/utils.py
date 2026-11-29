@@ -97,8 +97,8 @@ def mean_std(values: list[float]) -> tuple[float, float]:
 def run_id_from(cfg: dict) -> str:
     """Build a human-readable, filesystem-safe id that encodes the experimental variant.
 
-    Grouping runs by this id is what lets evaluate.py compute "mean over 5 seeds of the
-    same configuration". Example:
+    Grouping runs by this id is what lets evaluate.py compute the mean over the seeds of the
+    same configuration. Example:
         transformer_causal_sin_h4_d2_frac1.00_val_subject_anytime
     """
     parts = [cfg["model"]]
@@ -122,6 +122,81 @@ def run_id_from(cfg: dict) -> str:
         parts.append(f"h{cfg.get('gru_hidden', 64)}")
     parts += [f"frac{cfg['frac']:.2f}", f"val-{cfg['val_mode']}"]
     return "_".join(parts)
+
+
+# Which settings can actually change the result of which model family. Comparing only the
+# *effective* settings keeps the signature honest in both directions: it never merges two
+# runs that really differ, and it never splits two runs that are computationally identical.
+#
+#   data_dir        which dataset was read (recorded; a fingerprint of the arrays is also
+#                   stored in the result file and checked when a run is reused)
+#   device          CPU vs GPU changes the numerics; irrelevant for the numpy-only models
+#   lr/wd/batch/... training protocol: irrelevant for logreg and majority, which are fitted
+#                   in one shot
+_SHARED_KEYS = ("model", "data_dir", "frac", "val_mode", "n_val_subjects")
+_TRAINING_KEYS = ("epochs", "patience", "batch_size", "lr", "weight_decay", "dropout")
+_FAMILY_KEYS = {
+    "transformer": _SHARED_KEYS + ("device",) + _TRAINING_KEYS + (
+        "mask", "pos_encoding", "activation", "norm", "d_model", "n_heads", "depth",
+        "d_ff", "anytime_loss"),
+    "gru": _SHARED_KEYS + ("device",) + _TRAINING_KEYS + ("gru_hidden",),
+    "cnn": _SHARED_KEYS + ("device",) + _TRAINING_KEYS,
+    "logreg": _SHARED_KEYS,
+    "majority": _SHARED_KEYS,
+}
+# Defaults for keys that older result files do not contain, so a config written before an
+# option existed compares equal to the current default instead of being treated as a
+# different protocol. "cpu" is the default device for the stored results (they were all
+# produced on the CPU-only build).
+_DEFAULTS = {
+    "data_dir": "data/raw", "device": "cpu", "activation": "gelu", "norm": "pre",
+    "mask": "none", "pos_encoding": "sin", "anytime_loss": False, "d_model": 64,
+    "n_heads": 4, "depth": 2, "d_ff": None, "dropout": 0.1, "batch_size": 64,
+    "lr": 1e-3, "weight_decay": 1e-2, "epochs": 40, "patience": 8, "frac": 1.0,
+    "val_mode": "subject", "n_val_subjects": 4, "gru_hidden": 128,
+}
+
+
+def effective_config(cfg: dict) -> dict:
+    """The subset of a run configuration that can change that model's result.
+
+    Two normalisations remove spurious differences:
+
+    * ``d_ff``: the model uses ``2 * d_model`` when the FFN width is not given, so an
+      explicit ``--d-ff 128`` with ``d_model=64`` is the *same* architecture as the default
+      ``None``. They must therefore produce the same signature.
+    * ``anytime_loss``: ignored unless the mask is causal (the multi-position loss only makes
+      sense when each position summarises a prefix), and ``build_config`` already forces it
+      to False otherwise; normalised again here for older files.
+    """
+    model = cfg.get("model", "transformer")
+    keys = _FAMILY_KEYS.get(model, _SHARED_KEYS)
+    out = {k: cfg.get(k, _DEFAULTS.get(k)) for k in keys}
+
+    if "d_ff" in out:
+        out["d_ff"] = out["d_ff"] if out["d_ff"] is not None else 2 * out.get("d_model", 64)
+    if "anytime_loss" in out:
+        out["anytime_loss"] = bool(out["anytime_loss"]) and out.get("mask") == "causal"
+    return out
+
+
+def config_signature(cfg: dict) -> str:
+    """Canonical string of the EFFECTIVE configuration, seed excluded.
+
+    WHY: the run id is a human-readable file name and deliberately omits some settings
+    (learning rate, weight decay, batch size, ...). Two runs that differ only in an omitted
+    setting would therefore produce the SAME file name. This signature is the full,
+    canonical form of everything that matters for this model family; train.py refuses to
+    reuse a stored result unless it matches, and evaluate.py refuses to average two different
+    signatures under one id.
+    """
+    return json.dumps(effective_config(cfg), sort_keys=True, separators=(",", ":"))
+
+
+def config_diff(stored: dict, current: dict) -> list[str]:
+    """Effective settings that differ (seed excluded), for error messages."""
+    a, b = effective_config(stored), effective_config(current)
+    return [k for k in sorted(a) if a[k] != b.get(k)]
 
 
 def save_json(path: str | Path, obj: dict) -> None:

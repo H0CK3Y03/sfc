@@ -3,7 +3,7 @@
 # run_demo.sh -- the short "does it work" run required by the assignment.
 #
 # It takes about two minutes on a CPU and does three things:
-#   1. verifies that the hand-written attention is numerically correct (8 tests),
+#   1. verifies the implementation (20 tests),
 #   2. trains a small causal transformer for a few epochs on 20 % of the data,
 #   3. draws the attention figures from the resulting checkpoint.
 #
@@ -27,9 +27,11 @@ echo
 echo "=============================================================="
 echo " 2/4  training: causal transformer, 3 epochs, 20 % of the data"
 echo "=============================================================="
+# --force: a demonstration must exercise the CURRENT preprocessing and training code, not
+# reuse a checkpoint left over from an earlier version of the project.
 "$PY" src/train.py \
   --model transformer --mask causal --anytime-loss \
-  --epochs 3 --frac 0.2 --out runs/demo
+  --epochs 3 --frac 0.2 --out runs/demo --force
 
 echo
 echo "=============================================================="

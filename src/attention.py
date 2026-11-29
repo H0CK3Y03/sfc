@@ -107,6 +107,8 @@ class PositionalEncoding(nn.Module):
         one trainable vector per position, learned by gradient descent. Slightly more
         flexible, but it adds N*D parameters and cannot extrapolate to longer windows.
 
+    "cos":  cosine-only table (ablation): same frequency range, no sin/cos quadrature.
+
     "none": no position information at all. Used as an ablation: if accuracy survives,
            the model is exploiting something other than temporal order (a red flag).
     """
@@ -120,16 +122,35 @@ class PositionalEncoding(nn.Module):
             # Precompute the (max_len, D) table once; it never changes during training.
             pe = torch.zeros(max_len, d_model)                      # (N, D)
             position = torch.arange(0, max_len, dtype=torch.float32).unsqueeze(1)  # (N, 1)
-            # 10000^(-2i/D) written as exp(-2i/D * ln(10000)) for numerical stability.
-            # `i` here indexes dimension pairs: 0, 2, 4, ... so `2i/D` is what we divide by.
+            # 10000^(-2k/D) written as exp(-2k/D * ln(10000)) for numerical stability,
+            # where k indexes the sin/cos PAIR (k = 0, 1, 2, ...). There are ceil(D/2)
+            # pairs, so arange(0, D, 2) gives ceil(D/2) exponents.
             div_term = torch.exp(
                 torch.arange(0, d_model, 2, dtype=torch.float32)
                 * (-math.log(10000.0) / d_model)
-            )                                                        # (D/2,)
-            pe[:, 0::2] = torch.sin(position * div_term)             # even dims -> sin
-            pe[:, 1::2] = torch.cos(position * div_term)             # odd dims  -> cos
+            )                                                        # (ceil(D/2),)
+            pe[:, 0::2] = torch.sin(position * div_term)             # ceil(D/2) columns
+            # For EVEN D the two slices have equal width and this is exactly the standard
+            # encoding (bit-identical to the original construction). For ODD D there is one
+            # more even column than odd columns, so the cos slice takes the first floor(D/2)
+            # exponents -- previously that mismatch raised a tensor-size error.
+            pe[:, 1::2] = torch.cos(position * div_term[: d_model // 2])
             # register_buffer = "part of the module's state, saved with the model, moved to
             # the GPU with .to(device), but NOT optimised by gradient descent".
+            self.register_buffer("pe", pe, persistent=False)
+
+        elif mode == "cos":
+            # A cosine-only variant, used as an ablation: the same geometric range of
+            # frequencies, but every dimension is a cosine, so there is no sin/cos
+            # quadrature (no phase information). With the standard encoding, the pair
+            # (sin, cos) at one frequency encodes both the value and the direction of a
+            # rotation, which is what makes "look k steps back" a simple linear map. The
+            # cosine-only table loses that property and is only injective by having many
+            # different wavelengths -- test_positional_encoding checks that it still is.
+            position = torch.arange(0, max_len, dtype=torch.float32).unsqueeze(1)  # (N,1)
+            dims = torch.arange(0, d_model, dtype=torch.float32)                   # (D,)
+            div = torch.exp(-math.log(10000.0) * dims / d_model)                   # (D,)
+            pe = torch.cos(position * div)                                        # (N,D)
             self.register_buffer("pe", pe, persistent=False)
 
         elif mode == "learned":
@@ -146,7 +167,11 @@ class PositionalEncoding(nn.Module):
         if n > self.max_len:
             raise ValueError(f"sequence of length {n} exceeds max_len {self.max_len}")
 
-        if self.mode == "sin":
+        # "sin" and "cos" both carry a precomputed table in the buffer `pe`; they differ
+        # only in how the table was built. (Missing the "cos" case here made the cosine
+        # ablation silently identical to no positional encoding at all -- caught by
+        # test_positional_encoding_modes_are_applied.)
+        if self.mode in ("sin", "cos"):
             return x + self.pe[:n]                                   # broadcast over B
         if self.mode == "learned":
             positions = torch.arange(n, device=x.device)

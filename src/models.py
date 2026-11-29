@@ -142,7 +142,20 @@ class TransformerClassifier(nn.Module):
         return self.head(h[:, idx])          # (B, K, 6)
 
     def forward_prefix(self, x: torch.Tensor, k: int) -> torch.Tensor:
-        """Predict using only the first k timesteps. Logits (B, 6)."""
+        """Predict using only the first k timesteps. Logits (B, 6).
+
+        k must be in [1, T]. The lower bound is enforced rather than assumed: with k = 0 the
+        causal branch would read position -1, i.e. the last position, and quietly return a
+        full-window prediction labelled as a "prefix" one.
+        """
+        if not isinstance(k, int) or isinstance(k, bool):
+            raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
+        if not (1 <= k <= x.size(1)):
+            # k = 0 is the dangerous case: x[:, :0, :] is empty, but the causal readout would
+            # index position -1 and silently return the FULL-window prediction. Fail loudly.
+            raise ValueError(
+                f"prefix length k must be in [1, {x.size(1)}], got {k}"
+            )
         if self.mask_mode == "causal":
             # Exact: the causal mask guarantees position k-1 never saw timesteps k..T-1.
             return self.forward_positions(x, [k - 1])[:, 0]
@@ -209,9 +222,20 @@ class CNN1D(nn.Module):
         h = self.pool(h).squeeze(-1)            # (B, 64)
         return self.head(self.drop(h))
 
+    # Two MaxPool1d(2) layers halve the length twice, so fewer than 4 timesteps would leave
+    # an empty tensor and fail deep inside torch with a cryptic max_pool1d error.
+    MIN_PREFIX = 4
+
     def forward_prefix(self, x: torch.Tensor, k: int) -> torch.Tensor:
         # A CNN simply gets a shorter input; nothing else changes. Note that the model was
         # trained on 128-sample windows, so short prefixes are a mild distribution shift.
+        if not isinstance(k, int) or isinstance(k, bool):
+            raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
+        if not (self.MIN_PREFIX <= k <= x.size(1)):
+            raise ValueError(
+                f"CNN prefix length k must be in [{self.MIN_PREFIX}, {x.size(1)}] "
+                f"(two 2x poolings need at least {self.MIN_PREFIX} timesteps), got {k}"
+            )
         return self.forward(x[:, :k])
 
     def count_params(self) -> int:
@@ -253,6 +277,14 @@ class GRUClassifier(nn.Module):
         return self.head(self.drop(h_n[-1]))    # last hidden state -> logits
 
     def forward_prefix(self, x: torch.Tensor, k: int) -> torch.Tensor:
+        if not isinstance(k, int) or isinstance(k, bool):
+            raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
+        if not (1 <= k <= x.size(1)):
+            # k = 0 is the dangerous case: x[:, :0, :] is empty, but the causal readout would
+            # index position -1 and silently return the FULL-window prediction. Fail loudly.
+            raise ValueError(
+                f"prefix length k must be in [1, {x.size(1)}], got {k}"
+            )
         return self.forward(x[:, :k])
 
     def count_params(self) -> int:

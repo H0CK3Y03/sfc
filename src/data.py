@@ -31,6 +31,7 @@ Abbreviations used below:
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -127,6 +128,20 @@ def standardize(x: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------------------
 # Splitting
 # --------------------------------------------------------------------------------------
+def load_test(data_dir: str | Path, mean: np.ndarray, std: np.ndarray):
+    """Load the official test split and standardise it with the GIVEN statistics.
+
+    WHY THIS EXISTS: a checkpoint trained on 20 % of the data was standardised with the
+    statistics of that 20 % subset. Evaluating it with statistics recomputed from the full
+    training split (or with a different fraction) would shift every input, and the resulting
+    accuracy, attention maps and explanations would describe a model that was never trained.
+    Every checkpoint stores the mean/std it was trained with; pass them in here.
+    """
+    raw = load_raw(data_dir)
+    x_te, y_te, s_te = raw["test"]
+    return standardize(x_te, mean, std), y_te, s_te
+
+
 def split_train_val(
     x: np.ndarray,
     y: np.ndarray,
@@ -236,15 +251,21 @@ def prepare(
     Steps, in this exact sequence (each line is a place where a mistake is easy):
         1. load raw arrays,
         2. split the official train part into train/validation  (test stays untouched),
-        3. compute mean/std from the TRAIN part only,
-        4. apply that transform to train, validation and test,
-        5. optionally keep only a fraction of the training windows (data-efficiency
-           experiment), stratified by class.
+        3. select the stratified training subsample (data-efficiency experiment),
+        4. compute mean/std from the SELECTED TRAINING SUBSET of step 3,
+        5. apply that transform to train, validation and test.
 
-    Doing (3) before (2) would leak validation statistics into the scaler; doing (3) after
-    seeing test would leak the answer. Both mistakes inflate the final score and are hard
-    to notice later, which is why this function exists: train.py and visualize.py call it,
-    so both agree on the pipeline.
+    Two ordering rules, both easy to get wrong:
+
+    * (4) must come after (2). Otherwise validation statistics are baked into the scaler.
+    * (4) must come after (3). If the standardiser is fitted on all 5916 training windows and
+      the model then trains on 296 of them (5 %), the 296 windows are normalised with
+      statistics computed from data the model never sees. It is not test leakage, but it
+      makes the data-efficiency experiment unfair and not reproducible: the 5 % run would
+      depend on the other 95 %.
+      With frac = 1.0 step (3) selects everything, so the 100 % runs are bit-identical
+      whether or not this rule is followed -- which is why only the frac < 1 rows changed
+      when this was fixed.
     """
     raw = load_raw(data_dir)
     x_tr_all, y_tr_all, s_tr_all = raw["train"]
@@ -255,13 +276,26 @@ def prepare(
         val_mode=val_mode, n_val_subjects=n_val_subjects,
     )
 
-    mean, std = fit_standardizer(x_tr)                     # train-only statistics
+    if not (0.0 < frac <= 1.0):
+        raise ValueError(f"frac must be in (0, 1], got {frac!r}")
+
+    # Identity of the DATA, not just of its path: two different copies under the same
+    # directory name would otherwise be indistinguishable. Hashed from the raw arrays
+    # (about 45 MB, a few tens of milliseconds), stored in every result file, and compared
+    # when a run is about to be reused.
+    fingerprint = hashlib.blake2b(digest_size=8)
+    for arr in (x_tr_all, y_tr_all, s_tr_all, x_te, y_te, s_te):
+        fingerprint.update(np.ascontiguousarray(arr).tobytes())
+
+    # (3) select the training subset FIRST ...
+    idx = stratified_subsample_indices(y_tr, frac, seed)
+    x_tr, y_tr, s_tr = x_tr[idx], y_tr[idx], s_tr[idx]
+
+    # ... (4) then fit the scaler on exactly that subset ...
+    mean, std = fit_standardizer(x_tr)
     x_tr = standardize(x_tr, mean, std)
     x_va = standardize(x_va, mean, std)
     x_te = standardize(x_te, mean, std)
-
-    idx = stratified_subsample_indices(y_tr, frac, seed)
-    x_tr, y_tr, s_tr = x_tr[idx], y_tr[idx], s_tr[idx]
 
     return {
         "train": (x_tr, y_tr, s_tr),
@@ -270,6 +304,7 @@ def prepare(
         "mean": mean,
         "std": std,
         "n_test_subjects": int(len(np.unique(s_te))),
+        "fingerprint": fingerprint.hexdigest(),
     }
 
 

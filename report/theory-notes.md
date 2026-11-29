@@ -193,7 +193,9 @@ trained to be correct at several latencies at once. Two effects are visible in t
 
 ### 4.3 Fair comparison
 
-All models see the same windows, splits, preprocessing, metrics and optimiser budget.
+All models see the same windows, splits, preprocessing and metrics. The three neural models
+also share one optimiser budget (AdamW, same epoch cap and patience); logistic regression is
+fitted by scikit-learn's solver and the majority baseline has no optimiser at all.
 Parameter counts are reported (67 718 / 54 150 / 54 150) because exact matching across
 families is impossible; the two baselines are within 25 % of the transformer. The capacity
 experiment (E6, 266 502 parameters) exists precisely so that the comparison cannot be
@@ -230,7 +232,7 @@ mechanism and re-runs everything else unchanged, so the difference in the metric
 attributable to that mechanism. If removing positional encoding costs nothing, the model was
 not using time order; if 1 head equals 4 heads, the extra heads were redundant.
 
-**Why 3–5 seeds.** Our own data answers this: the same configuration scored 0.8625, 0.8835
+**Why more than one seed.** Our own data answers this: the same configuration scored 0.8625, 0.8835
 and 0.8859 on seeds 0–2 — a spread larger than several of the differences we are discussing.
 Reporting the best run would have been actively misleading. This is why every table is
 mean ± standard deviation.
@@ -239,7 +241,8 @@ mean ± standard deviation.
 
 ## §6 Results — the interpretation, with the numbers
 
-All values are macro-F1 on the official test split, mean ± std over 3 seeds.
+All values are macro-F1 on the official test split. Stochastic models: mean ± std over 3
+seeds. The deterministic references (logistic regression, majority class) are single runs.
 
 ### 6.1 Headline (matched capacity)
 
@@ -267,7 +270,10 @@ of the variance. For each pair we report:
 * a 95 % **bootstrap interval** of that mean;
 * how many of the three seeds favour A;
 * the exact **sign-flip p-value**, with the honest caveat that three seeds cannot produce a
-  two-sided p below 0.25 (there are only 2³ = 8 sign patterns).
+  two-sided p below 0.25 (there are only 2³ = 8 sign patterns). Five pairs would still only
+  reach 0.0625, so even a larger run would not licence a significance claim at 0.05; and
+  "equivalent" would require a pre-specified margin plus a power analysis, which we do not
+  attempt. Report intervals, not verdicts.
 
 Practical rule for the report: **if the interval crosses zero, call it "not distinguishable
 with three seeds"** — not "better", not "worse". This is why most of our ablations are
@@ -280,14 +286,14 @@ The numbers live in `results/stats.json`; the table in `results/results.md` prin
 
 | fraction | windows | CNN | transformer |
 |---|---|---|---|
-| 5 % | 296 | 0.9021 ± 0.0057 | 0.8314 ± 0.0209 |
-| 10 % | 591 | 0.9007 ± 0.0172 | 0.8377 ± 0.0133 |
-| 25 % | 1478 | 0.9219 ± 0.0020 | 0.8521 ± 0.0253 |
-| 50 % | 2958 | 0.9210 ± 0.0112 | 0.8739 ± 0.0237 |
+| 5 % | 296 | 0.9013 ± 0.0061 | 0.8302 ± 0.0201 |
+| 10 % | 591 | 0.9010 ± 0.0184 | 0.8360 ± 0.0136 |
+| 25 % | 1478 | 0.9209 ± 0.0014 | 0.8485 ± 0.0199 |
+| 50 % | 2957 | 0.9217 ± 0.0136 | 0.8740 ± 0.0242 |
 | 100 % | 5916 | 0.9152 ± 0.0111 | 0.8773 ± 0.0128 |
 
 * CNN: **flat** — saturated at 296 windows.
-* Transformer: **monotone**, ≈ +1 point per doubling, +4.6 points overall, still 3–7 points
+* Transformer: **monotone**, ≈ +1 point per doubling, +4.7 points overall, still 4–7 points
   behind at 100 %.
 * Safe claim: attention is more data-hungry here. Unsafe claim: "the curves would cross at
   N windows" — we have no data beyond 100 % of this dataset, so do not extrapolate.
@@ -312,7 +318,8 @@ All rows compared with the default transformer, paired by seed; interval = 95 % 
 |---|---|---|---|
 | causal + anytime loss | 0.9001 ± 0.0204 | +0.0228 [+0.0142, +0.0285] | 3/3 |
 | no positional encoding | 0.8972 ± 0.0138 | +0.0199 [−0.0045, +0.0450] | 2/3 |
-| d_model 128, 8 heads (4× params) | 0.8863 ± 0.0154 | +0.0090 [−0.0143, +0.0366] | 2/3 |
+| cosine-only positional encoding | 0.8864 ± 0.0065 | +0.0091 [−0.0063, +0.0302] | 2/3 |
+| d_model 128, 8 heads (266 k params, 4.9× the CNN) | 0.8863 ± 0.0154 | +0.0090 [−0.0143, +0.0366] | 2/3 |
 | depth 3 | 0.8847 ± 0.0102 | +0.0074 [+0.0036, +0.0104] | 3/3 |
 | causal mask only | 0.8796 ± 0.0176 | +0.0023 [−0.0046, +0.0128] | 1/3 |
 | ReLU instead of GELU | 0.8780 ± 0.0152 | +0.0007 [−0.0053, +0.0082] | 1/3 |
@@ -324,19 +331,25 @@ All rows compared with the default transformer, paired by seed; interval = 95 % 
 **What the report should say.** Only three intervals exclude zero, and all three are about
 capacity/depth or the training objective:
 
-1. **Not capacity.** 4× parameters → +0.9 points, interval includes zero, ~3× the training
+1. **Not capacity.** Nearly five times the CNN's parameters → +0.9 points, interval includes
+   zero, ~3× the training
    time. This kills "your transformer was too small".
 2. **Heads are redundant.** One head ≈ four heads. Consistent with near-uniform attention
    (§6.6): if the head does not select, extra heads cannot help.
-3. **Positional encoding is not necessary here** (+2.0, n.s.). Explain with the mechanism:
+3. **Positional encoding is not necessary here.** Without it 0.897 ± 0.014, with a
+   cosine-only table 0.886 ± 0.007, with the sinusoidal default 0.877 ± 0.013 — every
+   pairwise interval includes zero, so the three are indistinguishable with three seeds and
+   the *choice* of encoding produced no reliable difference. Explain with the mechanism:
    the model is nearly permutation-invariant, and a 2.56 s activity window is
    distribution-dominated rather than order-dominated. Phrase carefully: *no evidence that it
    is needed, weak evidence that it costs* — not "PE is bad".
 4. **The lecture's architectural variants are equivalent to ours.** ReLU ≈ GELU and
    post-LN ≈ pre-LN, so our defaults did not flatter the model. Nice detail: post-LN has the
    smallest seed spread (0.0095 vs 0.0128) but a slightly lower mean.
-5. **Depth is the one structural knob that matters.** 1 layer is reliably too few (−1.1),
-   3 layers reliably a bit better (+0.7).
+5. **Depth is the only structural knob with a consistent effect.** 1 layer is worse on all
+   three seeds (−1.1, interval excluding zero), 3 layers marginally better on all three
+   (+0.7) — but with n = 3 this is "consistent across seeds", not statistically significant
+   (see §6.1b). Phrase it that way in the report and slides.
 
 #### 6.4b Mask or objective? (the one clean gain the transformer has)
 
@@ -367,7 +380,7 @@ Design: validation = random 15 % of *windows* (overlapping neighbours in train) 
 
 | split | val macro-F1 | test macro-F1 | gap |
 |---|---|---|---|
-| subject-wise | 0.9598 | 0.8773 | 0.079 |
+| subject-wise | 0.9598 | 0.8773 | 0.0825 |
 | window-wise | 0.9607 | 0.8893 | 0.071 |
 
 The expected inflation did not appear. Why: the two splits also differ in **difficulty** —
@@ -417,7 +430,7 @@ next step; only the official test number should be quoted as "the result".
 
 > At matched capacity the transformer matches, but does not beat, a small 1D CNN
 > (0.900 ± 0.020 vs 0.915 ± 0.011 macro-F1) while costing about twenty times more training
-> time. Neither four times the parameters, nor one head instead of four, nor depth changes
+> time. Neither nearly five times the CNN's parameters, nor one head instead of four, nor depth changes
 > alter this picture. The data-efficiency experiment shows why: the CNN is already saturated
 > with 296 training windows, whereas the transformer improves monotonically with data and is
 > still behind at 100 %. The attention analysis supplies the mechanism — the bidirectional

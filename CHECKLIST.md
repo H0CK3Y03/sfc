@@ -28,20 +28,20 @@ transformer implemented by hand and compared against three baselines.
 | program is functional and runnable | `install.sh`, `run_demo.sh` |
 | own implementation of the studied mechanism | `src/attention.py`, ~40 lines of real code |
 | existing implementation used only as reference, and marked | `torch.nn.MultiheadAttention` in `tests/test_attention.py` only |
-| verification of correctness | 8 tests, incl. numerical equality with PyTorch |
+| verification of correctness | 20 tests, incl. numerical equality with PyTorch, the scaler-order regression and input validation |
 | input data and parameters can be set/loaded | `src/train.py --help` (25 parameters) |
 | progress/results displayed clearly | `results/*.png`, `runs/*.json`, console summary |
 | step-by-step inspection of the algorithm | `src/explain.py` (prints every intermediate for one window), attention maps (`src/visualize.py`), `describe_shapes()` |
 | change of important parameters | `--d-model --n-heads --depth --mask --pos-encoding --frac ...` |
 | convergence observable | `fig_training_curves`, per-epoch history in every JSON |
-| repetition with different initial conditions | 5 seeds (E1), 3 seeds (E2–E5), mean ± std |
+| repetition with different initial conditions | 3 seeds for every stochastic model (more via `SEEDS=...`); the deterministic baselines are run once |
 | seed can be set and is recorded | `--seed`, stored in every JSON |
 | exact installation procedure | `README.md` §2, `install.sh` |
 | no administrator rights needed | local `.venv`, nothing system-wide |
 | at least one ready-to-run demo command | `bash run_demo.sh` |
 | shortened experiment variant | `QUICK=1 bash run_experiment.sh`, demo is ~2 min |
 | data downloaded automatically, source documented | `data/download.py`, sha256 recorded in `PROVENANCE.txt` |
-| Python (as required) | Python 3.10+, PyTorch |
+| Python (as required) | Python 3.9+, PyTorch |
 | runs in the SFC Ubuntu VM | CPU-only PyTorch wheel, no GPU required |
 | libraries cited | `README.md` §12, `requirements.txt` |
 
@@ -53,8 +53,8 @@ transformer implemented by hand and compared against three baselines.
 | correct train/validation/test separation | subject-wise split; official test untouched until the end |
 | test data never used for model selection | early stopping on validation only; test evaluated once |
 | test used only for final evaluation | `src/train.py` (single final call) |
-| stochastic methods: not just the best run | mean ± std over 5 seeds in `results/results.md` |
-| roughly fair comparison | same windows, same optimiser budget, same metrics, similar parameter counts (68 k / 54 k / 54 k) |
+| stochastic methods: not just the best run | mean ± std over 3 seeds in `results/results.md` |
+| roughly fair comparison | same windows, splits and metrics for all models; one AdamW budget shared by the three neural models (logistic regression and majority have no optimiser); similar parameter counts (68 k / 54 k / 54 k) |
 | important experiment parameters stated | every JSON contains the full config; `README.md` §4 |
 | statistical treatment of stochastic results | paired bootstrap interval + exact sign-flip test (`utils.paired_stats`, `results/stats.json`); the limitation of n = 3 is stated |
 | alignment with the course lectures | `docs/lecture-mapping.md` maps every lecture slide to the code; the two lecture variants (ReLU, post-LN) are implemented and ablated |
@@ -79,13 +79,19 @@ transformer implemented by hand and compared against three baselines.
 
 ## Still to do before submission
 
-1. ~~Run the full grid~~ — done: **65 runs** in `runs/main/` (E0–E8, 3 seeds: headline, data
-   efficiency, leakage, ablations, capacity, mask-vs-objective, ReLU/post-LN). Re-run with
+1. ~~Run the full grid~~ — done: **68 runs** in `runs/main/` (E0–E9, 3 seeds: headline, data
+   efficiency, leakage, ablations, capacity, mask-vs-objective, ReLU/post-LN,
+   cosine-only positional encoding). Re-run with
    `bash run_experiment.sh` only if you add seeds.
-2. **Put your name and login** in `report/report.tex` and `slides/slides.tex`, then rebuild
-   both PDFs (see README §12).
-3. Read the report critically and adjust it to your own voice — you must be able to defend
+2. ~~Author details~~ — done: `\studentname`/`\studentlogin` are set in both
+   `report/report.tex` and `slides/slides.tex`.
+3. ~~Rebuild both PDFs~~ — done; both PDFs are newer than their sources and contain the
+   author line above.
+4. Only if you edit the report or the slides again: rebuild with
+   `cd report && pdflatex report.tex && pdflatex report.tex` (twice) and
+   `cd slides && pdflatex slides.tex`.
+5. Read the report critically and adjust it to your own voice — you must be able to defend
    every sentence.
-4. Rehearse the 3-minute talk; the question list is in `report/outline.md`.
-5. `bash make_submission.sh <login>` and check the archive listing (it must contain
-   `report/report.pdf`).
+6. Rehearse the 3-minute talk; the question list is in `report/outline.md`.
+7. `bash make_submission.sh xvesela00` and check the archive listing (it must contain
+   `report/report.pdf`); a test archive is built and inspected as part of the release check.

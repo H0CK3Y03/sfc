@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -29,38 +31,95 @@ matplotlib.use("Agg")                     # no display needed; write files inste
 import matplotlib.pyplot as plt
 import numpy as np
 
-from utils import CLASS_NAMES, load_json, mean_std, paired_stats
+from utils import (CLASS_NAMES, config_signature, load_json, mean_std,
+                   paired_stats)
 
 
 # --------------------------------------------------------------------------------------
 # Loading and aggregating
 # --------------------------------------------------------------------------------------
-def discover(runs_dir: str | Path, exclude_smoke: bool = True) -> list[dict]:
+def discover(runs_dir: str | Path, exclude_smoke: bool = True
+             ) -> tuple[list[dict], list[tuple[str, str]]]:
     """Read every result JSON under runs_dir (recursively).
+
+    Returns (rows, errors). A file that cannot be parsed, or that lacks the fields the
+    aggregation needs, is reported with its path instead of being dropped silently -- an
+    incomplete table must never look like a successful one. Callers decide whether an error
+    is fatal (--strict) or just a warning.
 
     The throw-away runs from run_demo.sh / manual smoke tests live in a directory named
     "smoke" or "demo"; they are excluded by default so they cannot pollute the tables.
     Pointing --runs directly at such a directory disables the exclusion.
     """
-    rows = []
+    rows: list[dict] = []
+    errors: list[tuple[str, str]] = []
     for path in sorted(Path(runs_dir).rglob("*.json")):
         if exclude_smoke and ("smoke" in path.parts or "demo" in path.parts):
             continue
         try:
             r = load_json(path)
-        except Exception:                  # noqa: BLE001  (a half-written file is not fatal)
+        except Exception as exc:           # noqa: BLE001
+            errors.append((str(path), f"{type(exc).__name__}: {exc}"))
             continue
-        if "run_id" in r and "test" in r:
-            r["_path"] = str(path)
-            rows.append(r)
-    return rows
+        if "run_id" not in r or "test" not in r:
+            errors.append((str(path), "missing required field 'run_id' or 'test'"))
+            continue
+        r["_path"] = str(path)
+        rows.append(r)
+    return rows, errors
 
 
 def aggregate(rows: list[dict]) -> list[dict]:
     """Group runs by run_id (= one experimental variant) and compute mean/std over seeds."""
-    groups: dict[str, list[dict]] = defaultdict(list)
+    # The run id is a readable file name and deliberately omits several settings, so two
+    # different configurations can share it. Group by the full configuration signature as
+    # well; if an id is ambiguous, split it into suffixed rows and say so, instead of
+    # averaging two protocols together.
+    sigs_by_id: dict[str, set[str]] = defaultdict(set)
     for r in rows:
-        groups[r["run_id"]].append(r)
+        sigs_by_id[r["run_id"]].add(config_signature(r["config"]))
+
+    groups: dict[str, list[dict]] = defaultdict(list)
+    warned: set[str] = set()
+    for r in rows:
+        rid = r["run_id"]
+        if len(sigs_by_id[rid]) > 1:
+            sig = config_signature(r["config"])
+            suffix = hashlib.sha1(sig.encode()).hexdigest()[:6]
+            rid = f"{rid}~{suffix}"
+            if rid not in warned:
+                print(f"[evaluate] WARNING: run id {r['run_id']!r} appears with different "
+                      f"configurations; splitting them into '{rid}'", file=sys.stderr)
+                warned.add(rid)
+        groups[rid].append(r)
+
+    # Dataset identity: never average runs produced from different dataset contents. Two
+    # distinct known fingerprints under one id are split into separate rows and reported;
+    # runs that predate fingerprinting are kept with their group (their data cannot be
+    # verified) but the count is reported once, so a mixed table is never silent.
+    known = {rid: {r.get("data_fingerprint") for r in rs if r.get("data_fingerprint")}
+             for rid, rs in groups.items()}
+    if any(len(v) > 1 for v in known.values()):
+        split: dict[str, list[dict]] = {}
+        for rid, rs in groups.items():
+            if len(known[rid]) <= 1:
+                split[rid] = rs
+                continue
+            print(f"[evaluate] WARNING: run id {rid!r} appears with "
+                  f"{len(known[rid])} different dataset fingerprints; splitting by dataset",
+                  file=sys.stderr)
+            by_fp: dict[str, list[dict]] = defaultdict(list)
+            for r in rs:
+                by_fp[r.get("data_fingerprint") or "unknown"].append(r)
+            for fp, sub in by_fp.items():
+                split[f"{rid}~d{fp[:6]}"] = sub
+        groups = split
+
+    unverified = sum(1 for rs in groups.values() for r in rs
+                     if not r.get("data_fingerprint"))
+    if unverified:
+        print(f"[evaluate] note: {unverified} stored run(s) predate dataset fingerprinting; "
+              f"their dataset is assumed unchanged", file=sys.stderr)
 
     table = []
     for rid, runs in sorted(groups.items()):
@@ -221,7 +280,8 @@ def write_ablation_table(table: list[dict], out_dir: Path) -> None:
     confound capacity with data.
     """
     baseline_id = "transformer_none_pe-sin_h4_d2_dm64_frac1.00_val-subject"
-    baseline = next((r for r in table if r["run_id"] == baseline_id), None)
+    baseline = next((r for r in table
+                     if r["run_id"].split("~")[0] == baseline_id), None)
     if baseline is None:
         return
     base = {r["config"]["seed"]: r["test"]["f1_macro"] for r in baseline["_runs"]}
@@ -230,7 +290,7 @@ def write_ablation_table(table: list[dict], out_dir: Path) -> None:
     for r in table:
         if r["model"] != "transformer" or r["frac"] < 0.999 or r["val_mode"] != "subject":
             continue
-        if r["run_id"] == baseline_id:
+        if r["run_id"].split("~")[0] == baseline_id:
             continue
         seeds = sorted(set(base) & {x["config"]["seed"] for x in r["_runs"]})
         cur = {x["config"]["seed"]: x["test"]["f1_macro"] for x in r["_runs"]}
@@ -264,9 +324,71 @@ def write_ablation_table(table: list[dict], out_dir: Path) -> None:
 
 # --------------------------------------------------------------------------------------
 # Figures
+#
+# READABILITY RULES, learned the hard way: (1) at most four series per plot -- a figure with
+# twelve overlapping curves communicates nothing; (2) font sizes that survive being shrunk to
+# 60 % of the text width in a two-column report; (3) short, human labels instead of run ids;
+# (4) value labels on bars so the reader does not have to guess from the axis.
 # --------------------------------------------------------------------------------------
+import matplotlib as _mpl
+
+_mpl.rcParams.update({
+    "font.size": 11,
+    "axes.titlesize": 11.5,
+    "axes.labelsize": 11,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
+    "legend.fontsize": 9,
+    "figure.dpi": 160,
+    "savefig.bbox": "tight",
+})
+
+SHORT_NAMES = [
+    ("majority", "Majority class"),
+    ("logreg", "Logistic regression"),
+    ("cnn", "1D CNN"),
+    ("gru", "GRU"),
+]
+
+
+def short_label(run_id: str) -> str:
+    """Human-readable label for the six headline models (never a raw run id)."""
+    base = run_id.split("~")[0]
+    for prefix, name in SHORT_NAMES:
+        if base.startswith(prefix):
+            return name
+    if base.startswith("transformer"):
+        if "anytime" in base:
+            return "Transformer causal+anytime"
+        if "pe-none" in base:
+            return "Transformer no-PE"
+        return "Transformer bidirectional"
+    return base
+
+
+def _full_data(table: list[dict]) -> list[dict]:
+    return [r for r in table if r["frac"] >= 0.999 and r["val_mode"] == "subject"]
+
+
+def _headline(table: list[dict]) -> list[dict]:
+    """Only the six headline models: one row per architecture family, not per ablation."""
+    ids = ("majority_", "logreg_", "cnn_", "gru_")
+    out = []
+    for r in _full_data(table):
+        base = r["run_id"].split("~")[0]
+        if base.startswith(ids):
+            out.append(r)
+        elif base.startswith("transformer"):
+            # exactly two transformer rows: the plain encoder and the causal+anytime one
+            is_plain = (base.startswith("transformer_none_pe-sin_h4_d2_dm64_frac1.00")
+                        and "act-" not in base and "ln-" not in base)
+            if is_plain or "anytime" in base:
+                out.append(r)
+    return out
+
+
 def _save(fig, out_dir: Path, name: str) -> None:
-    """Save as PNG (for slides/README) and PDF (for the report, vector quality)."""
+    """Save as PNG (slides/README) and PDF (report, vector quality)."""
     for ext in ("png", "pdf"):
         fig.savefig(out_dir / f"{name}.{ext}", dpi=160, bbox_inches="tight")
     plt.close(fig)
@@ -274,116 +396,146 @@ def _save(fig, out_dir: Path, name: str) -> None:
 
 
 def fig_main_comparison(table: list[dict], out_dir: Path) -> None:
-    """Bar chart of test macro-F1 per variant, error bars = std over seeds.
+    """Bar chart of test macro-F1 for the six headline models, error bars = std over seeds.
 
-    Only variants trained on 100 % of the data are shown, so the bars are comparable.
+    Ablations and fraction variants are deliberately excluded: they belong in their own
+    table. Mixing them into one bar chart was what made the earlier version unreadable.
     """
-    rows = [r for r in table if r["frac"] >= 0.999 and r["seeds"] >= 1]
+    rows = _headline(table)
     if not rows:
         return
     rows.sort(key=lambda r: r["f1_mean"])
-    labels = [r["run_id"].replace("_val-subject", "") for r in rows]
+    labels = [short_label(r["run_id"]) for r in rows]
     means = [r["f1_mean"] for r in rows]
     errs = [r["f1_std"] for r in rows]
 
-    fig, ax = plt.subplots(figsize=(max(6, 0.55 * len(rows) + 3), 4.2))
-    colors = ["#2b6cb0" if "transformer" in r["model"] else "#718096" for r in rows]
-    ax.barh(range(len(rows)), means, xerr=errs, color=colors, capsize=3)
+    fig, ax = plt.subplots(figsize=(7.2, 3.6))
+    colors = ["#2b6cb0" if "Transformer" in l else "#718096" for l in labels]
+    bars = ax.barh(range(len(rows)), means, xerr=errs, color=colors, capsize=4,
+                   error_kw={"elinewidth": 1.2})
     ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels(labels, fontsize=8)
-    ax.set_xlabel("test macro-F1 (mean ± std over seeds)")
-    ax.set_title("Model comparison (full training set)")
-    lo = max(0.0, min(means) - 0.1)
-    ax.set_xlim(lo, 1.0)
+    ax.set_yticklabels(labels)
+    ax.set_xlabel("test macro-F1 (mean ± std over 3 seeds)")
+    ax.set_title("Headline comparison, full training set")
+    ax.set_xlim(min(means) - 0.12, 1.0)
     ax.grid(axis="x", alpha=0.3)
+    for b, m, e in zip(bars, means, errs):
+        ax.text(m + e + 0.006, b.get_y() + b.get_height() / 2, f"{m:.3f}",
+                va="center", fontsize=9)
     _save(fig, out_dir, "fig_main_comparison")
 
 
 def fig_data_efficiency(table: list[dict], out_dir: Path) -> None:
-    """Macro-F1 vs fraction of the training set -> the 'attention is data-hungry' curve."""
-    rows = [r for r in table if r["model"] in ("transformer", "cnn")]
+    """Macro-F1 vs fraction of the training data for the two models that have a full sweep.
+
+    Only CNN and the plain transformer have runs at every fraction; plotting the ablations
+    here produced a dozen one-point series and a meaningless legend.
+    """
+    def is_sweep(r):
+        if r["model"] == "cnn":
+            return True
+        base = r["run_id"].split("~")[0]
+        return (base.startswith("transformer_none_pe-sin_h4_d2_dm64_")
+                and "act-" not in base and "ln-" not in base)
+
+    rows = [r for r in table if is_sweep(r)]
     if not rows:
         return
     groups: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
-        key = r["run_id"].replace(f"_frac{r['frac']:.2f}", "")
-        groups[key].append(r)
+        groups[short_label(r["run_id"])].append(r)
 
-    fig, ax = plt.subplots(figsize=(6, 4.2))
-    for key, rs in sorted(groups.items()):
+    fig, ax = plt.subplots(figsize=(6.4, 4.0))
+    for label, rs in sorted(groups.items()):
         rs = sorted(rs, key=lambda r: r["frac"])
-        ax.errorbar([r["frac"] for r in rs], [r["f1_mean"] for r in rs],
+        ax.errorbar([100 * r["frac"] for r in rs], [r["f1_mean"] for r in rs],
                     yerr=[r["f1_std"] for r in rs],
-                    marker="o", capsize=3, label=key.replace("_val-subject", ""))
-    ax.set_xlabel("fraction of training data used")
+                    marker="o", markersize=5, capsize=4, linewidth=1.6, label=label)
+    ax.set_xscale("log")
+    ax.set_xticks([5, 10, 25, 50, 100])
+    ax.set_xticklabels(["5 %", "10 %", "25 %", "50 %", "100 %"])
+    ax.set_xlabel("fraction of the training windows used")
     ax.set_ylabel("test macro-F1")
     ax.set_title("Data efficiency")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=7)
+    ax.legend(loc="lower right")
     _save(fig, out_dir, "fig_data_efficiency")
 
 
 def fig_early_classification(table: list[dict], out_dir: Path) -> None:
-    """Accuracy vs number of timesteps available -- the early-classification experiment."""
-    rows = [r for r in table if r.get("early") and r["frac"] >= 0.999]
+    """Accuracy vs the number of timesteps available, for at most four models."""
+    keep = ("cnn", "gru")
+    rows = []
+    for r in _full_data(table):
+        base = r["run_id"].split("~")[0]
+        if not r.get("early"):
+            continue
+        if base.startswith(keep) or "anytime" in base or (
+                base.startswith("transformer_none_pe-sin_h4_d2_dm64_frac1.00")
+                and "act-" not in base and "ln-" not in base):
+            rows.append(r)
     if not rows:
         return
-    fig, ax = plt.subplots(figsize=(6, 4.2))
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.0))
     for r in rows:
         ks = sorted(r["early"].keys(), key=int)
-        ax.errorbar([int(k) for k in ks],
-                    [r["early"][k]["acc_mean"] for k in ks],
+        ax.errorbar([int(k) for k in ks], [r["early"][k]["acc_mean"] for k in ks],
                     yerr=[r["early"][k]["acc_std"] for k in ks],
-                    marker="o", capsize=3, label=r["run_id"].replace("_val-subject", ""))
+                    marker="o", markersize=4, capsize=3, linewidth=1.5,
+                    label=short_label(r["run_id"]))
     ax.set_xlabel("timesteps available at prediction time (128 = 2.56 s)")
     ax.set_ylabel("test accuracy")
-    ax.set_title("Early classification: accuracy vs sensor time used")
+    ax.set_title("Early classification")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=7)
+    ax.legend(loc="lower right")
     _save(fig, out_dir, "fig_early_classification")
 
 
 def fig_training_curves(table: list[dict], out_dir: Path) -> None:
-    """Validation macro-F1 per epoch: shows convergence and how early stopping behaves."""
-    rows = [r for r in table if r["frac"] >= 0.999]
+    """Validation macro-F1 per epoch for the four headline torch models."""
+    rows = [r for r in _headline(table)
+            if r["model"] in ("cnn", "gru", "transformer")]
     if not rows:
         return
-    fig, ax = plt.subplots(figsize=(6, 4))
+    fig, ax = plt.subplots(figsize=(6.4, 3.8))
     for r in rows:
         h = r["_runs"][0].get("history", [])
-        if h:
-            ax.plot([e["epoch"] for e in h], [e["val_f1_macro"] for e in h],
-                    label=r["run_id"].replace("_val-subject", ""))
+        if not h:
+            continue
+        ax.plot([e["epoch"] for e in h], [e["val_f1_macro"] for e in h],
+                linewidth=1.5, label=short_label(r["run_id"]))
     ax.set_xlabel("epoch")
     ax.set_ylabel("validation macro-F1")
-    ax.set_title("Training curves (first seed of each variant)")
+    ax.set_title("Training curves (first seed of each model)")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=7)
+    ax.legend(loc="lower right")
     _save(fig, out_dir, "fig_training_curves")
 
 
 def fig_confusion(table: list[dict], out_dir: Path) -> None:
-    """Confusion matrix of the best full-data transformer run."""
-    cands = [r for r in table if r["frac"] >= 0.999 and r["model"] == "transformer"]
+    """Confusion matrix of the best transformer, with counts and readable labels."""
+    cands = [r for r in _full_data(table) if r["model"] == "transformer"]
     if not cands:
         return
     best = max(cands, key=lambda r: r["f1_mean"])
     cm = np.asarray(best["_runs"][0]["test"]["confusion"])
 
-    fig, ax = plt.subplots(figsize=(5.4, 4.6))
+    short = [c.replace("WALKING_", "WALK_") for c in CLASS_NAMES]
+    fig, ax = plt.subplots(figsize=(6.0, 5.0))
     im = ax.imshow(cm, cmap="Blues")
     ax.set_xticks(range(len(CLASS_NAMES)))
     ax.set_yticks(range(len(CLASS_NAMES)))
-    ax.set_xticklabels([c.replace("WALKING_", "WALK_") for c in CLASS_NAMES],
-                       rotation=45, ha="right", fontsize=8)
-    ax.set_yticklabels([c.replace("WALKING_", "WALK_") for c in CLASS_NAMES], fontsize=8)
+    ax.set_xticklabels(short, rotation=45, ha="right")
+    ax.set_yticklabels(short)
     ax.set_xlabel("predicted")
     ax.set_ylabel("true")
-    ax.set_title(f"Confusion matrix: {best['run_id']}")
+    ax.set_title(f"Confusion matrix — {short_label(best['run_id'])}")
+    threshold = cm.max() / 2
     for i in range(len(CLASS_NAMES)):
         for j in range(len(CLASS_NAMES)):
-            ax.text(j, i, int(cm[i, j]), ha="center", va="center", fontsize=7,
-                    color="white" if cm[i, j] > cm.max() / 2 else "black")
+            ax.text(j, i, int(cm[i, j]), ha="center", va="center", fontsize=10,
+                    color="white" if cm[i, j] > threshold else "black")
     fig.colorbar(im, ax=ax, fraction=0.046)
     _save(fig, out_dir, "fig_confusion")
 
@@ -396,10 +548,18 @@ def main() -> int:
     ap.add_argument("--min-seeds", type=int, default=1,
                     help="ignore variants with fewer than this many seeds (e.g. 3)")
     ap.add_argument("--no-figures", action="store_true")
+    ap.add_argument("--strict", action="store_true",
+                    help="fail if any result file could not be read")
     args = ap.parse_args()
 
-    rows = discover(args.runs, exclude_smoke=("smoke" not in str(args.runs)
-                                             and "demo" not in str(args.runs)))
+    rows, errors = discover(args.runs, exclude_smoke=("smoke" not in str(args.runs)
+                                                     and "demo" not in str(args.runs)))
+    for path, err in errors:
+        print(f"[evaluate] WARNING: skipped {path}: {err}", file=sys.stderr)
+    if errors and args.strict:
+        print(f"[evaluate] {len(errors)} unreadable result file(s); aborting because "
+              f"--strict was given", file=sys.stderr)
+        return 4
     if not rows:
         print(f"[evaluate] no runs found under {args.runs}")
         return 1

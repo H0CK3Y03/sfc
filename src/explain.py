@@ -40,14 +40,13 @@ from attention import build_mask
 from utils import CLASS_NAMES
 
 
-def pick_window(prep: dict, class_name: str | None, index: int):
+def pick_window(x: np.ndarray, y: np.ndarray, class_name: str | None, index: int):
     """Return one standardised test window and its true label.
 
     --class WALKING picks the first test window of that class; otherwise window `index`
     of the test set is used. Using a real test window (not a random tensor) keeps the
     numbers interpretable.
     """
-    x, y, _ = prep["test"]
     if class_name:
         cls = CLASS_NAMES.index(class_name)
         idx = int(np.flatnonzero(y == cls)[index])
@@ -277,9 +276,17 @@ def main() -> int:
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
 
-    prep = D.prepare(args.data_dir, val_mode=cfg["val_mode"],
-                     n_val_subjects=cfg.get("n_val_subjects", 4), frac=1.0, seed=0)
-    window, true_label, idx = pick_window(prep, args.class_name, args.index)
+    # Standardise with the statistics the checkpoint was TRAINED with. Using the full
+    # training split's statistics here would shift the inputs of a model trained on a
+    # fraction of the data and make the walkthrough describe a different model.
+    if "mean" in ckpt and "std" in ckpt:
+        x_te, y_te, _ = D.load_test(args.data_dir, ckpt["mean"], ckpt["std"])
+    else:
+        prep = D.prepare(args.data_dir, val_mode=cfg["val_mode"],
+                         n_val_subjects=cfg.get("n_val_subjects", 4),
+                         frac=cfg.get("frac", 1.0), seed=cfg.get("seed", 0))
+        x_te, y_te, _ = prep["test"]
+    window, true_label, idx = pick_window(x_te, y_te, args.class_name, args.index)
     print(f"[explain] {ckpt_path.name}")
     print(f"[explain] test window #{idx}, true class {CLASS_NAMES[true_label]}")
 

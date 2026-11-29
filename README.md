@@ -57,7 +57,7 @@ instead of the original **post-LN**. Both lecture variants are implemented
 
 ## 2. Installation
 
-Tested on Ubuntu (SFC VM) with Python 3.10+, no administrator rights needed.
+Tested on Ubuntu (SFC VM) with Python 3.9+ (the installer enforces the same minimum), no administrator rights needed.
 
 ```bash
 bash install.sh          # creates .venv, installs CPU PyTorch, downloads data, runs tests
@@ -90,7 +90,7 @@ python tests/test_attention.py
 bash run_demo.sh
 ```
 
-Runs the 8 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
+Runs the 20 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
 data (≈ 1–2 min on CPU), and writes example attention figures to `results/demo/`.
 
 Look inside the network, step by step (good preparation for the defence):
@@ -118,6 +118,10 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 .venv/bin/python src/evaluate.py       # tables + figures in results/
 ```
 
+The grid uses two seed lists: `SEEDS` for the headline comparison (E1) and `SEEDS3` for the
+secondary groups (E2–E4, E6–E9). Extending *everything* to five seeds therefore needs both:
+`SEEDS="0 1 2 3 4" SEEDS3="0 1 2 3 4" bash run_experiment.sh`.
+
 ## 4. Program parameters
 
 `src/train.py --help` lists everything. The ones that matter:
@@ -137,7 +141,7 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 | `--depth` | `2` | number of encoder blocks |
 | `--d-ff` | `2·d_model` | hidden width of the position-wise FFN |
 | `--mask` | `none` | `none` = bidirectional encoder; `causal` = each timestep sees only the past |
-| `--pos-encoding` | `sin` | positional encoding: `sin`, `learned`, `none` (ablation) |
+| `--pos-encoding` | `sin` | positional encoding: `sin`, `cos` (cosine-only ablation), `learned`, `none` |
 | `--activation` | `gelu` | FFN activation: `gelu` (BERT/GPT) or `relu` (the lecture's variant) |
 | `--norm` | `pre` | LayerNorm placement: `pre` (modern) or `post` (original paper, lecture slide 15) |
 | `--anytime-loss` | off | causal only: also compute the loss at intermediate readout positions |
@@ -168,7 +172,7 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 │   ├── explain.py             step-by-step forward pass for one window (for the defence)
 │   └── utils.py               seeding, metrics, JSON logging
 ├── tests/
-│   └── test_attention.py      8 correctness tests of the attention implementation
+│   └── test_attention.py      20 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
 ├── docs/
 │   └── lecture-mapping.md     which lecture slide each piece of code implements
 ├── report/
@@ -216,12 +220,21 @@ the hand-written version produces the same numbers.
 | `attention_weights_are_normalised` | rows sum to 1; masked entries are exactly 0 |
 | `scaling_prevents_softmax_saturation` | without `/√d_k` the softmax is one-hot (>0.99) |
 | `positional_encoding` | positions are unique and bounded; learned variant trains |
+| `positional_encoding_modes_are_applied` | every encoding except `none` actually changes the input (regression: `cos` used to be a no-op) |
+| `odd_model_width` | `d_model=9` with 3 heads builds and runs; sin/cos tables handle odd widths |
 | `gradients_flow` | every Q/K/V/FFN parameter receives a non-zero gradient |
 | `attention_is_permutation_equivariant_without_position` | the mechanism is order-blind without PE |
 | `causal_model_prefix_is_exact` | a prediction after k samples uses exactly k samples |
 | `lecture_variants` | ReLU and post-LN also preserve the causal-prefix guarantee |
 | `post_ln_has_no_final_norm` | post-LN consistently has 128 fewer parameters (no final LN) |
 | `paired_stats` | the paired test reports a zero-crossing interval for a noisy effect |
+| `scaler_uses_only_the_training_subset` | a `frac < 1` run's scaler ignores the excluded windows (regression) |
+| `prepare_rejects_invalid_fraction` | `frac` outside (0, 1] raises instead of silently doing something |
+| `prefix_length_is_validated` | `forward_prefix(0)` raises instead of reading position −1 (regression) |
+| `load_test_uses_given_statistics` | a checkpoint is evaluated with its own mean/std (regression) |
+| `safe_extract_rejects_escaping_paths` | a zip entry like `../escaped.txt` is not written outside the destination |
+| `config_signature_detects_differences` | two runs differing only in an omitted setting are not merged |
+| `cosine_positional_encoding` | the cosine-only ablation still gives every position a unique vector |
 
 ## 7. Experimental protocol
 
@@ -236,11 +249,15 @@ Rules that the whole pipeline follows (and that the report defends):
   the split, and applied unchanged to validation and test.
 * **Model selection.** Early stopping on validation macro-F1; test is never used for any
   decision.
-* **Stochasticity.** 3 seeds for every number reported here (the script defaults to 5 for
-  the headline comparison; 3 already shows that several of the differences we discuss are
-  the same size as the seed noise), `mean ± std` always; a single run is never presented as
-  "the result".
-* **Fairness.** Same windows, same optimiser budget, same metrics for all models.
+* **Stochasticity.** 3 seeds for every **stochastic** model (transformer, CNN, GRU), and the
+  script defaults to the same 3 so a fresh run reproduces this table (more via
+  `SEEDS="0 1 2 3 4"`). The two deterministic references — logistic regression (solved once)
+  and majority class (a constant) — are run once and reported without a spread. `mean ± std`
+  wherever there is a spread; a single stochastic run is never presented as "the result".
+* **Fairness.** Same windows, splits and metrics for all models. The three neural models
+  additionally share one optimiser budget (AdamW, same epoch cap and patience); logistic
+  regression is fitted by scikit-learn's solver with its own convergence criterion and the
+  majority baseline has no optimiser at all.
   Parameter counts are reported because exact matching across families is impossible;
   all models have nearly the same size (transformer 68 k, CNN 54 k, GRU 54 k).
 * **Metrics.** Accuracy and macro-F1 (equal weight per class), plus per-class recall and a
@@ -252,13 +269,29 @@ Rules that the whole pipeline follows (and that the report defends):
   An interval that spans zero is reported as "not distinguishable", never as a win.
 * **Reproducibility.** Each run writes `runs/<variant>__seed<k>.json` with the full
   configuration, per-epoch history, test metrics and the early-classification curve.
-  Checkpoints go to `runs/ckpt/`.
+  Checkpoints go to `runs/ckpt/`. A stored result is reused only if its **effective**
+  configuration (only the settings that can change *that model's* output: the learning rate
+  matters for a CNN but not for logistic regression, `d_ff=None` is normalised to
+  `2*d_model`) **and** the dataset fingerprint recorded with the result; otherwise the run
+  aborts with a list of the differing keys instead of silently mixing protocols. Aggregation
+  refuses to average two different configurations, or two different known dataset
+  fingerprints, under one id. Caveat, stated plainly: 65 of the 68 records in `runs/main/`
+  predate fingerprinting (only the three re-run cosine seeds carry one), so their dataset
+  cannot be verified retroactively. They come from the same download (see
+  `data/raw/PROVENANCE.txt`), and the evaluator prints how many unverified records it is
+  trusting instead of pretending they were checked. `runs/` itself is not part of the
+  submission archive; the tables derived from it are in `results/`.
+* **Input validation.** `frac` must lie in (0, 1]; `forward_prefix(k)` requires
+  `1 ≤ k ≤ T` (and `k ≥ 4` for the CNN, which pools twice) and raises instead of silently
+  reading the last position.
 
 ## 8. Results
 
 All numbers below are on the **official UCI test split** (2947 windows from 9 volunteers
-never seen in training), mean ± standard deviation over **3 seeds**. The test set was
-evaluated once per run; nothing in the model-selection loop ever saw it.
+never seen in training). Stochastic models are reported as mean ± standard deviation over
+**3 seeds**; the two deterministic references (logistic regression, majority class) are
+single runs and appear without a spread. The test set was evaluated once per run; nothing in
+the model-selection loop ever saw it.
 
 ### 8.1 Headline comparison (approximately matched capacity)
 
@@ -283,10 +316,10 @@ costs ~20× more compute.
 
 | training windows | fraction | CNN macro-F1 | transformer macro-F1 |
 |---|---|---|---|
-| 296 | 5 % | 0.9021 ± 0.0057 | 0.8314 ± 0.0209 |
-| 591 | 10 % | 0.9007 ± 0.0172 | 0.8377 ± 0.0133 |
-| 1478 | 25 % | 0.9219 ± 0.0020 | 0.8521 ± 0.0253 |
-| 2958 | 50 % | 0.9210 ± 0.0112 | 0.8739 ± 0.0237 |
+| 296 | 5 % | 0.9013 ± 0.0061 | 0.8302 ± 0.0201 |
+| 591 | 10 % | 0.9010 ± 0.0184 | 0.8360 ± 0.0136 |
+| 1478 | 25 % | 0.9209 ± 0.0014 | 0.8485 ± 0.0199 |
+| 2957 | 50 % | 0.9217 ± 0.0136 | 0.8740 ± 0.0242 |
 | 5916 | 100 % | 0.9152 ± 0.0111 | 0.8773 ± 0.0128 |
 
 Two different curves:
@@ -294,7 +327,7 @@ Two different curves:
 * the **CNN is flat** — it reaches 90 % with 296 windows and never changes much. Its
   inductive bias (locality, weight sharing, translation equivariance) is already enough;
 * the **transformer improves monotonically**, roughly one point per doubling of data
-  (+4.6 points from 5 % to 100 %), but stays 3–7 points behind across the whole range.
+  (+4.7 points from 5 % to 100 %), but stays 4–7 points behind across the whole range.
 
 We can say that attention is more data-hungry on this task, because the trend is monotone.
 We *cannot* say where the curves would cross: extrapolating past 100 % of a dataset we do not
@@ -324,7 +357,8 @@ difference; `win` counts the seeds on which the variant beat the default. Full t
 |---|---|---|---|
 | causal + anytime loss | 0.9001 ± 0.0204 | **+0.0228 [+0.0142, +0.0285]** | 3/3 |
 | no positional encoding | 0.8972 ± 0.0138 | +0.0199 [−0.0045, +0.0450] | 2/3 |
-| capacity: `d_model` 128, 8 heads (266 k params, 4×) | 0.8863 ± 0.0154 | +0.0090 [−0.0143, +0.0366] | 2/3 |
+| cosine-only positional encoding | 0.8864 ± 0.0065 | +0.0091 [−0.0063, +0.0302] | 2/3 |
+| capacity: `d_model` 128, 8 heads (266 k params, 4.9× the CNN) | 0.8863 ± 0.0154 | +0.0090 [−0.0143, +0.0366] | 2/3 |
 | depth 3 | 0.8847 ± 0.0102 | **+0.0074 [+0.0036, +0.0104]** | 3/3 |
 | causal mask, loss at the last position only | 0.8796 ± 0.0176 | +0.0023 [−0.0046, +0.0128] | 1/3 |
 | FFN activation **ReLU** (the lecture's) | 0.8780 ± 0.0152 | +0.0007 [−0.0053, +0.0082] | 1/3 |
@@ -334,19 +368,22 @@ difference; `win` counts the seeds on which the variant beat the default. Full t
 | depth 1 | 0.8665 ± 0.0127 | **−0.0108 [−0.0241, −0.0026]** | 0/3 |
 
 Only three intervals exclude zero: the **anytime objective** (+2.3 points), **depth 3**
-(+0.7), and **depth 1** (−1.1). Everything else — four times the parameters, one head instead
+(+0.7), and **depth 1** (−1.1). Everything else — nearly five times the CNN's parameters, one head instead
 of four, no positional encoding, ReLU vs GELU, pre- vs post-LN — is indistinguishable from
 noise with three seeds.
 
 Consequences worth stating explicitly:
 
-* **The gap is not a capacity artefact.** Quadrupling the parameters (266 502, i.e. 5× the
-  CNN) buys ~1 point and roughly triples the training time, with an interval that includes
-  zero. The transformer does not lose to the CNN because it was too small.
+* **Capacity does not explain the gap.** Nearly five times the CNN's parameters (266 502 vs
+  54 150) buys ~1 point and roughly triples the training time, with an interval that includes
+  zero — adding capacity changed nothing measurable, so the deficit is not "too small a
+  model".
 * **Heads are redundant here.** One head performs like four. This matches the near-uniform
   attention measured in §8.6.
-* **Positional encoding did not help** (+2.0, not significant, 2/3 seeds). It is consistent
-  with the attention analysis: a model whose attention is near-uniform and whose readout is
+* **Positional encoding does not matter much here.** Sinusoidal 0.877 ± 0.013, cosine-only
+  0.886 ± 0.007, none 0.897 ± 0.014: every pairwise interval includes zero, so the three are
+  indistinguishable with three seeds. Removing position information entirely is not worse,
+  which is consistent with the attention analysis: a model whose attention is near-uniform and whose readout is
   mean pooling is almost permutation-invariant, and for a 2.56 s activity window the
   *distribution* of sensor values carries most of the class signal. Useful negative result:
   the textbook argument that PE is necessary assumes a task where order matters.
@@ -354,8 +391,9 @@ Consequences worth stating explicitly:
   (−0.12), so defaulting to the modern choices did not flatter the model. (Post-LN happens to
   have the smallest seed spread of all variants, 0.0095 vs 0.0128, though a slightly lower
   mean — a nice detail to mention, not a claim to build on with n = 3.)
-* **Depth is the one structural knob that matters.** One layer is reliably too few, three
-  layers reliably (if marginally) better than two.
+* **Depth is the only structural knob with a consistent effect.** One layer is worse on all
+  three seeds (interval excludes zero), three layers marginally better on all three — though
+  with n = 3 neither can be called statistically significant (see §7).
 
 #### Is the causal model's advantage the mask, or the objective?
 
@@ -375,7 +413,7 @@ global summary at the end. The mask merely restricts what the model may see.
 We expected that a window-level validation split (random 15 % of overlapping windows) would
 inflate validation accuracy relative to a subject-level split, because neighbouring windows
 share half their samples. It did not: validation macro-F1 was 0.961 (window split) versus
-0.960 (subject split), and the validation–test gap was 0.071 versus 0.079.
+0.960 (subject split), and the mean validation–test gap was 0.071 (window) versus 0.083 (subject).
 
 The explanation is a confound: the two splits also differ in *difficulty* (four particular
 volunteers versus a random window sample from all seventeen), and that difference is the same
@@ -408,9 +446,11 @@ waist-mounted phone those two static postures differ mainly by small trunk-angle
 ### 8.8 Summary of what the results show
 
 1. **Accuracy.** At matched capacity, attention ties or slightly trails local convolution
-   (90.0 ± 2.0 vs 91.5 ± 1.1). No knob we tried closes that gap: 4× the parameters, one head
-   instead of four, and the lecture's ReLU/post-LN all land within noise. Only the anytime
-   objective (+2.3) and depth 3 (+0.7) move the transformer itself (§8.4).
+   (90.0 ± 2.0 vs 91.5 ± 1.1). No knob we tried closes that gap: nearly five times the CNN's
+   parameters, one head
+   instead of four, and the lecture's ReLU/post-LN all land within noise. The largest
+   architectural effect is the anytime objective (+2.3, 3/3 seeds); the three position
+   encodings are indistinguishable from one another (§8.4).
 2. **Cost.** The transformer needs ~20× the training time for that result, and its accuracy
    varies twice as much across seeds.
 3. **Data.** The CNN is saturated at 296 windows; the transformer needs far more data than
@@ -450,9 +490,12 @@ submitted results in the SFC VM.
 * The transformer is deliberately small (68 k parameters, 2 layers), and the capacity
   ablation (266 k parameters) did not change the conclusion — but that is still far from a
   modern large pre-trained model, so nothing here rules out that one would win.
-* The ablation differences (no positional encoding, 1 head, depth ±1, 4× capacity) are all
+* The ablation differences (no positional encoding, 1 head, depth ±1, the wider model) are all
   within the seed noise at n = 3. The +2-point effect of removing positional encoding is
-  suggestive, not established; 5–10 seeds would settle it.
+  suggestive, not established. More seeds would narrow the intervals — even five pairs give a
+  minimum two-sided exact p of 0.0625 — but they would not by themselves establish that two
+  variants are equivalent: that needs a pre-specified margin and a power analysis. We
+  therefore report intervals and seed counts rather than verdicts.
 * The leakage experiment was inconclusive (§8.5): validation difficulty and window overlap
   are confounded, so we cannot quantify the leak, only argue for the subject-wise split on
   principle.

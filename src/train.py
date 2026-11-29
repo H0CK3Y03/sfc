@@ -37,7 +37,8 @@ import torch.nn.functional as F
 
 import data as D
 import models as M
-from utils import Timer, compute_metrics, pick_device, run_id_from, save_json, set_seed
+from utils import (Timer, compute_metrics, config_diff, config_signature,
+                   load_json, pick_device, run_id_from, save_json, set_seed)
 
 # Prefix lengths (number of timesteps) used by the early-classification sweep:
 # "how accurate is the model if it may only look at the first 16 / 32 / ... samples?"
@@ -67,7 +68,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--depth", type=int, default=2, help="number of encoder blocks")
     p.add_argument("--d-ff", type=int, default=None, help="FFN width (default 2*d_model)")
     p.add_argument("--mask", default="none", choices=["none", "causal"])
-    p.add_argument("--pos-encoding", default="sin", choices=["sin", "learned", "none"])
+    p.add_argument("--pos-encoding", default="sin", choices=["sin", "cos", "learned", "none"])
     p.add_argument("--activation", default="gelu", choices=["gelu", "relu"],
                    help="FFN activation; the SFC lecture shows ReLU, BERT/GPT use GELU")
     p.add_argument("--norm", default="pre", choices=["pre", "post"],
@@ -118,6 +119,9 @@ def build_config(args: argparse.Namespace) -> dict:
         "frac": args.frac,
         "val_mode": args.val_mode,
         "n_val_subjects": args.n_val_subjects,
+        "data_dir": args.data_dir,
+        # "device" is filled in with the RESOLVED device in main(), because CPU and GPU
+        # numerics differ and reusing a GPU result as if it were a CPU one would be wrong.
     }
 
 
@@ -251,27 +255,67 @@ def train_torch(model, train_loader, val_loader, cfg: dict, device
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     cfg = build_config(args)
+    device = pick_device(args.device)
+    cfg["device"] = str(device)          # resolved, not "auto"
     rid = run_id_from(cfg)
+
+    if not (0.0 < cfg["frac"] <= 1.0):
+        print(f"error: --frac must be in (0, 1], got {cfg['frac']}", file=sys.stderr)
+        return 2
 
     out_dir = Path(args.out)
     result_path = out_dir / f"{rid}__seed{args.seed}.json"
-    if result_path.exists() and not args.force:
-        print(f"[skip] {result_path.name} already exists (use --force to redo)")
-        return 0
 
     set_seed(args.seed)
-    device = pick_device(args.device)
     t_start = time.time()
 
     # ---------------- data ----------------
-    # D.prepare() does, in order: load, subject-wise train/val split, fit the scaler on the
-    # train part only, apply it everywhere, then subsample for the data-efficiency runs.
+    # D.prepare() does, in order: load, subject-wise train/val split, select the stratified
+    # training subset (the data-efficiency fraction), fit the scaler on THAT SUBSET only, then
+    # apply it to train/validation/test. Fitting before subsampling would let the excluded
+    # windows influence the normalisation of a small-data run.
     prep = D.prepare(args.data_dir, val_mode=args.val_mode,
                      n_val_subjects=args.n_val_subjects, frac=args.frac, seed=args.seed)
     (x_tr, y_tr, s_tr) = prep["train"]
     (x_va, y_va, _) = prep["val"]
     (x_te, y_te, s_te) = prep["test"]
     mean, std = prep["mean"], prep["std"]
+    data_fp = prep["fingerprint"]
+
+    # Reuse an existing result ONLY if it was produced by the same effective configuration
+    # AND from the same data. The run id is a readable file name and omits settings such as
+    # the learning rate, so without this check a re-run with a different optimiser (or a
+    # different --data-dir) would be silently skipped and the table would mix two protocols.
+    if result_path.exists() and not args.force:
+        stored = load_json(result_path)
+        stored_cfg = stored.get("config", {})
+        stored_fp = stored.get("data_fingerprint")
+        same_config = config_signature(stored_cfg) == config_signature(cfg)
+        if not same_config:
+            differing = config_diff(stored_cfg, cfg)
+            print(
+                f"error: {result_path.name} already exists with a DIFFERENT configuration.\n"
+                f"       differing keys: {', '.join(differing) or '(unknown)'}\n"
+                f"       stored:   {({k: stored_cfg.get(k) for k in differing})}\n"
+                f"       current:  {({k: cfg.get(k) for k in differing})}\n"
+                f"       Use --force to overwrite it, or a different --out.",
+                file=sys.stderr,
+            )
+            return 3
+        if stored_fp is not None and stored_fp != data_fp:
+            print(
+                f"error: {result_path.name} was produced from a DIFFERENT dataset "
+                f"(stored {stored_fp}, current {data_fp}).\n"
+                f"       Use --force to overwrite it, or a different --out.",
+                file=sys.stderr,
+            )
+            return 3
+        if stored_fp is None:
+            print(f"[skip] {result_path.name}: identical configuration "
+                  f"(stored before dataset fingerprinting, data assumed unchanged)")
+            return 0
+        print(f"[skip] {result_path.name}: identical configuration and dataset")
+        return 0
 
     max_len = x_tr.shape[1]
     split_info = {
@@ -332,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         "config": cfg,
         "split": split_info,
         "device": str(device),
+        "data_fingerprint": data_fp,
         "n_params": int(n_params),
         "train_seconds": round(t_fit.seconds, 2),
         "total_seconds": round(total_seconds, 2),

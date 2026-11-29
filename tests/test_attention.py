@@ -188,6 +188,55 @@ def test_positional_encoding() -> None:
     assert out.shape == (2, 5, 32)
 
 
+def test_positional_encoding_modes_are_applied() -> None:
+    """Every encoding except "none" must actually CHANGE the input.
+
+    Regression test for a real defect: `forward` had branches for "sin" and "learned" and
+    silently fell through to `return x` for "cos", so the cosine ablation was numerically
+    identical to no positional encoding at all. Checking that a table *exists* (and is
+    injective) was not enough -- the table also has to be added to the input.
+    """
+    import torch
+    from attention import PositionalEncoding
+
+    torch.manual_seed(0)
+    x = torch.randn(2, 8, 16)
+    outs = {}
+    for mode in ("sin", "cos", "learned", "none"):
+        outs[mode] = PositionalEncoding(128, 16, mode=mode)(x)
+
+    for mode in ("sin", "cos", "learned"):
+        assert not torch.allclose(outs[mode], x, atol=1e-6), \
+            f"mode {mode!r} leaves the input unchanged (encoding not applied)"
+    assert torch.allclose(outs["none"], x), "mode 'none' must be the identity"
+
+    # cos and none would be identical if the table were not added -- the exact bug above
+    assert not torch.allclose(outs["cos"], outs["none"], atol=1e-6)
+    # cos and sin use the same frequencies but different functions
+    assert not torch.allclose(outs["cos"], outs["sin"], atol=1e-6)
+
+
+def test_odd_model_width() -> None:
+    """Odd d_model must work, not crash while building the sinusoidal table.
+
+    d_model=9 with n_heads=3 is a legal configuration (9 % 3 == 0), and the previous
+    construction allocated sin and cos slices of different widths for odd D, raising a
+    tensor-size error. The table is built over all dimensions and then sliced instead.
+    """
+    import torch
+    from attention import PositionalEncoding
+    from models import TransformerClassifier
+
+    for mode in ("sin", "cos"):
+        table = PositionalEncoding(32, 9, mode=mode).pe
+        assert table.shape == (32, 9)
+
+    model = TransformerClassifier(d_model=9, n_heads=3, depth=1, dropout=0.0,
+                                  mask_mode="none", pos_mode="sin", max_len=16)
+    out = model(torch.randn(2, 16, 9))
+    assert out.shape == (2, 6)
+
+
 # --------------------------------------------------------------------------------------
 # 6. Gradients actually reach the attention weights
 # --------------------------------------------------------------------------------------
@@ -320,6 +369,253 @@ def test_paired_stats() -> None:
     noisy = paired_stats([0.90, 0.80, 0.91], [0.87, 0.88, 0.89])
     assert noisy["ci_low"] < 0 < noisy["ci_high"], "interval must cross zero for a noisy effect"
     assert noisy["p_signflip"] > 0.25
+
+
+# --------------------------------------------------------------------------------------
+# 11. Data-fraction regression: the scaler must be fitted on the SELECTED subset
+# --------------------------------------------------------------------------------------
+def test_scaler_uses_only_the_training_subset() -> None:
+    """A frac < 1 run must not normalise its windows with statistics from excluded data.
+
+    This is a regression test for a real ordering bug: the scaler used to be fitted on the
+    full training split and the subset selected afterwards, so a 5 % run benefited from the
+    distribution of the other 95 %. The fix is to select first, then fit.
+
+    Two assertions:
+      1. the scaler equals the one computed from the selected subset, replayed by hand;
+      2. changing only the EXCLUDED windows does not change the scaler at all.
+    """
+    import numpy as np
+    from unittest import mock
+
+    import data as D
+
+    n, T, C = 40, 8, 3
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(n, T, C)).astype(np.float32)
+    y = (np.arange(n) % 6).astype(np.int64)
+    s = np.repeat([1, 2, 3, 4], 10).astype(np.int64)
+
+    def raw_with(x_train):
+        return {"train": (x_train, y, s), "test": (x_train[:4], y[:4], s[:4])}
+
+    # replay the intended pipeline by hand
+    tr_idx = D.split_train_val(np.arange(n), y, s, val_mode="subject",
+                               n_val_subjects=1)[0]
+    y_tr = y[tr_idx]
+    x_tr = x[tr_idx]
+    keep = D.stratified_subsample_indices(y_tr, 0.10, seed=0)
+    expected_mean, expected_std = D.fit_standardizer(x_tr[keep])
+
+    with mock.patch("data.load_raw", return_value=raw_with(x)):
+        prep = D.prepare(frac=0.10, seed=0, n_val_subjects=1)
+
+    assert np.allclose(prep["mean"], expected_mean, atol=1e-6)
+    assert np.allclose(prep["std"], expected_std, atol=1e-6)
+
+    # corrupt ONLY the windows that are not selected; nothing may change
+    excluded = np.ones(len(tr_idx), dtype=bool)
+    excluded[keep] = False
+    x2 = x.copy()
+    x2[tr_idx[excluded]] += 1000.0
+    with mock.patch("data.load_raw", return_value=raw_with(x2)):
+        prep2 = D.prepare(frac=0.10, seed=0, n_val_subjects=1)
+
+    assert np.allclose(prep["mean"], prep2["mean"], atol=1e-6), \
+        "excluded training windows leak into the standardiser"
+    assert np.allclose(prep["std"], prep2["std"], atol=1e-6)
+
+    # the 100 % case must be unchanged by the reordering
+    with mock.patch("data.load_raw", return_value=raw_with(x)):
+        full = D.prepare(frac=1.0, seed=0, n_val_subjects=1)
+    full_mean, full_std = D.fit_standardizer(x_tr)
+    assert np.allclose(full["mean"], full_mean, atol=1e-6)
+    assert np.allclose(full["std"], full_std, atol=1e-6)
+
+
+def test_load_test_uses_given_statistics() -> None:
+    """Evaluating a checkpoint must use the checkpoint's own mean/std.
+
+    A model trained on a data fraction was standardised with that subset's statistics.
+    `load_test` therefore takes the statistics explicitly instead of recomputing them; this
+    test pins the behaviour so that the demo (trained on 20 %) and the attention figures
+    cannot silently fall back to full-training statistics.
+    """
+    import numpy as np
+    from unittest import mock
+
+    import data as D
+
+    raw_te = np.arange(24, dtype=np.float32).reshape(2, 4, 3)
+    raw = {"train": (raw_te, np.array([0, 1]), np.array([1, 2])),
+           "test": (raw_te, np.array([0, 1]), np.array([3, 4]))}
+    mean = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+    std = np.array([2.0, 4.0, 8.0], dtype=np.float32)
+
+    with mock.patch("data.load_raw", return_value=raw):
+        x, y, _ = D.load_test("ignored", mean, std)
+
+    assert np.allclose(x, (raw_te - mean) / std)
+    assert y.tolist() == [0, 1]
+
+
+def test_prepare_rejects_invalid_fraction() -> None:
+    """frac must be in (0, 1]; 0, negative and > 1 are programmer errors, not silent no-ops."""
+    import numpy as np
+    from unittest import mock
+
+    import data as D
+
+    x = np.zeros((10, 4, 2), dtype=np.float32)
+    y = np.zeros(10, dtype=np.int64)
+    s = np.repeat([1, 2, 3, 4], 2)[:10].astype(np.int64)
+    raw = {"train": (x, y, s), "test": (x[:2], y[:2], s[:2])}
+    for bad in (0.0, -0.5, 1.5):
+        with mock.patch("data.load_raw", return_value=raw):
+            try:
+                D.prepare(frac=bad)
+            except ValueError:
+                continue
+            raise AssertionError(f"frac={bad} should have raised")
+
+
+# --------------------------------------------------------------------------------------
+# 12. Prefix bounds: k = 0 must fail instead of reading the last position
+# --------------------------------------------------------------------------------------
+def test_prefix_length_is_validated() -> None:
+    """forward_prefix must reject k outside [1, T].
+
+    Regression test: with k = 0 the causal branch read index -1, i.e. the last position, and
+    silently returned a full-window prediction as if it were a prefix prediction. That would
+    have made the early-classification curve wrong in a way nobody would notice.
+    """
+    import torch
+    from models import CNN1D, GRUClassifier, TransformerClassifier
+
+    T = 16
+    x = torch.randn(2, T, 9)
+    models = [
+        TransformerClassifier(d_model=16, n_heads=4, depth=1, dropout=0.0,
+                              mask_mode="causal", pos_mode="sin", max_len=T),
+        TransformerClassifier(d_model=16, n_heads=4, depth=1, dropout=0.0,
+                              mask_mode="none", pos_mode="sin", max_len=T),
+        CNN1D(),
+        GRUClassifier(hidden=16),
+    ]
+    for model in models:
+        model.eval()
+        # the CNN also has a physical minimum of 4 timesteps (two 2x poolings)
+        smallest_ok = getattr(model, "MIN_PREFIX", 1)
+        bad_values = (0, -1, T + 1) if smallest_ok <= 1 else (0, 1, T + 1)
+        for bad in bad_values:
+            try:
+                model.forward_prefix(x, bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{type(model).__name__}: k={bad} should have raised")
+        assert model.forward_prefix(x, smallest_ok).shape == (2, 6)
+        assert model.forward_prefix(x, T).shape == (2, 6)
+
+
+# --------------------------------------------------------------------------------------
+# 13. Run identity: the full configuration must be part of the comparison key
+# --------------------------------------------------------------------------------------
+def test_config_signature_detects_differences() -> None:
+    """Two configs that differ only in an omitted setting must not share a signature.
+
+    The run id is a readable file name and does not contain the learning rate, weight decay
+    or the number of validation subjects. The signature does, which is how train.py refuses
+    to reuse a result produced under a different protocol.
+    """
+    from utils import config_diff, config_signature
+
+    a = {"model": "transformer", "seed": 0, "lr": 1e-3, "weight_decay": 1e-2,
+         "n_val_subjects": 4, "frac": 1.0, "mask": "none"}
+    b = dict(a, lr=5e-4)
+    c = dict(a, n_val_subjects=6)
+    assert config_signature(a) != config_signature(b)
+    assert config_signature(a) != config_signature(c)
+    # the seed is carried by the file name, so it must not change the signature
+    assert config_signature(dict(a, seed=7)) == config_signature(a)
+    assert config_diff(b, a) == ["lr"]
+    assert set(config_diff(c, a)) == {"n_val_subjects"}
+
+    # traps that actually occurred in this project:
+    # (i) gru_hidden is irrelevant for a transformer and must not split its runs
+    assert config_signature(dict(a, gru_hidden=64)) == config_signature(dict(a, gru_hidden=128))
+    # (ii) an old file without the activation/norm keys equals the current default
+    legacy = {k: v for k, v in a.items() if k not in ("activation", "norm")}
+    assert config_signature(legacy) == config_signature(dict(a, activation="gelu", norm="pre"))
+    # ... but a genuinely different variant must still be detected
+    assert config_signature(dict(a, activation="relu")) != config_signature(a)
+    # (iii) d_ff=None means 2*d_model, so an explicit equivalent width is the same model
+    assert config_signature(dict(a, d_ff=None)) == config_signature(dict(a, d_ff=128))  # 2*64
+    # (iv) the dataset and the resolved device are part of the identity
+    assert config_signature(dict(a, data_dir="/tmp/other")) != config_signature(a)
+    assert config_signature(dict(a, device="cuda")) != config_signature(a)
+    # (v) settings that cannot affect a model must not split it: lr is irrelevant for logreg
+    assert config_signature(dict(model="logreg", lr=1e-3)) == config_signature(
+        dict(model="logreg", lr=5e-4))
+
+
+# --------------------------------------------------------------------------------------
+# 14. Cosine-only positional encoding remains injective
+# --------------------------------------------------------------------------------------
+def test_cosine_positional_encoding() -> None:
+    """The cos-only ablation must still give every position a distinct vector.
+
+    Cosine is an even function, so a cos-only table is injective only thanks to having many
+    different wavelengths. If two rows collided, two timesteps would be indistinguishable
+    and the ablation would measure a broken encoding rather than the missing quadrature.
+    """
+    import torch
+    from attention import PositionalEncoding
+
+    pe = PositionalEncoding(max_len=128, d_model=32, mode="cos")
+    table = pe.pe
+    assert table.shape == (128, 32)
+    assert table.abs().max() <= 1.0
+    dist = torch.cdist(table, table)
+    dist.fill_diagonal_(9.0)
+    assert (dist > 1e-6).all(), "two positions share the same cosine encoding"
+
+
+# --------------------------------------------------------------------------------------
+# 15. The dataset unpacker refuses paths that escape the destination
+# --------------------------------------------------------------------------------------
+def test_safe_extract_rejects_escaping_paths() -> None:
+    """A zip entry like ../escaped.txt must be skipped, not written next to the destination.
+
+    The old check compared string prefixes, so a sibling directory sharing the destination's
+    prefix (e.g. /tmp/raw_evil for /tmp/raw) would have passed. resolve() + relative_to() is
+    path-component aware.
+    """
+    import importlib.util
+    import tempfile
+    import zipfile
+    from pathlib import Path as P
+
+    mod_path = P(__file__).resolve().parents[1] / "data" / "download.py"
+    spec = importlib.util.spec_from_file_location("dl_module", mod_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    with tempfile.TemporaryDirectory() as td:
+        td = P(td)
+        dest = td / "dest"
+        dest.mkdir()
+        archive = td / "a.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("good.txt", "ok")
+            zf.writestr("../escaped.txt", "bad")
+            zf.writestr("nested/also_good.txt", "ok")
+
+        mod._safe_extract(archive, dest)
+
+        assert (dest / "good.txt").is_file()
+        assert (dest / "nested" / "also_good.txt").is_file()
+        assert not (td / "escaped.txt").exists(), "zip-slip entry was extracted"
 
 
 # --------------------------------------------------------------------------------------

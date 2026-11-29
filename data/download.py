@@ -83,8 +83,13 @@ def _safe_extract(zip_path: Path, dest: Path) -> None:
             if member.filename.startswith("__MACOSX"):
                 continue
             target = (dest / member.filename).resolve()
-            if not str(target).startswith(str(dest)):
-                print(f"  [warn] skipping unsafe path: {member.filename}")
+            # Path-component-aware containment: a plain string-prefix test would accept
+            # "/data/raw_evil" when the destination is "/data/raw". relative_to() raises
+            # unless target really is inside dest.
+            try:
+                target.relative_to(dest)
+            except ValueError:
+                print(f"  [warn] skipping path outside the destination: {member.filename}")
                 continue
             zf.extract(member, dest)
 

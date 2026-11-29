@@ -24,8 +24,8 @@
 \usepackage{amsmath}
 \graphicspath{{../results/}}
 
-\newcommand{\studentname}{Name Surname}
-\newcommand{\studentlogin}{xlogin00}
+\newcommand{\studentname}{Adam Veselý}
+\newcommand{\studentlogin}{xvesela00}
 
 \title{\textbf{Attention vs.\ convolution on wearable sensor data}}
 \subtitle{Does a transformer earn its cost? --- SFC project, variant 5}
@@ -64,7 +64,7 @@
   \vspace{0.2cm}
   \footnotesize
   Written by hand ($\sim$40 lines); \texttt{torch.nn.MultiheadAttention} used only as a test
-  reference: outputs agree to $<10^{-5}$, 11 unit tests in total.
+  reference: outputs agree to $<10^{-5}$, 20 unit tests in total.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 3
@@ -93,8 +93,10 @@
   \textbf{Fairness and statistics}
   \begin{itemize}
     \footnotesize
-    \item identical windows, splits, optimiser budget and metrics for all models
-    \item 3 seeds each; test set evaluated once, never used for selection
+    \item identical windows, splits and metrics for all models; one optimiser budget
+          (AdamW) shared by the three neural models
+    \item 3 seeds per stochastic model (deterministic baselines once);\
+          test set evaluated once, never used for selection
     \item differences reported as \emph{paired} 95\,\% bootstrap intervals;
           with 3 seeds the smallest sign-flip $p$ is $0.25$, so zero-crossing
           intervals are called ``not distinguishable''
@@ -138,13 +140,14 @@
 % ---------------------------------------------------------------------------- 5
 \begin{frame}{What it means}
   \begin{itemize}
-    \item \textbf{Not a capacity problem.} 4$\times$ parameters (266\,k, 5$\times$ the CNN):
+    \item \textbf{Not a capacity problem.} Nearly 5$\times$ the CNN's parameters
+          (266\,k vs 54\,k):
           $+0.9$ points, interval includes zero, $\sim$3$\times$ slower.
     \item \textbf{Attention was not learned selectively.} Row entropy
           $0.94$--$0.99$ (uniform) for the bidirectional model;
           removing positional encoding did not hurt. It behaved like
           MLP + average pooling, while the CNN gets locality for free.
-    \item \textbf{The one real win:} the anytime objective ($+2.3$ points, 3/3 seeds;
+    \item \textbf{The one consistent gain:} the anytime objective ($+2.3$ points, 3/3 seeds;
           mask alone $+0.2$). One causal model gives an exact
           accuracy--latency curve: \textbf{82\,\% from 0.32\,s}, 88\,\% from 2.56\,s.
   \end{itemize}
