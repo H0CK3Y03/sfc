@@ -54,7 +54,7 @@ def discover(runs_dir: str | Path, exclude_smoke: bool = True
     rows: list[dict] = []
     errors: list[tuple[str, str]] = []
     for path in sorted(Path(runs_dir).rglob("*.json")):
-        if exclude_smoke and ("smoke" in path.parts or "demo" in path.parts):
+        if exclude_smoke and ({"smoke", "demo", "quick", "tune"} & set(path.parts)):
             continue
         try:
             r = load_json(path)
@@ -561,7 +561,9 @@ def fig_confusion(table: list[dict], out_dir: Path) -> None:
 # --------------------------------------------------------------------------------------
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runs", default="runs")
+    ap.add_argument("--runs", default="runs/main",
+                    help="directory of run logs (default: runs/main; demo/quick/smoke/tune "
+                         "directories are never included implicitly)")
     ap.add_argument("--out", default="results")
     ap.add_argument("--min-seeds", type=int, default=1,
                     help="ignore variants with fewer than this many seeds (e.g. 3)")
@@ -570,8 +572,8 @@ def main() -> int:
                     help="fail if any result file could not be read")
     args = ap.parse_args()
 
-    rows, errors = discover(args.runs, exclude_smoke=("smoke" not in str(args.runs)
-                                                     and "demo" not in str(args.runs)))
+    excluded_dir = [d for d in ("smoke", "demo", "quick", "tune") if d in str(args.runs)]
+    rows, errors = discover(args.runs, exclude_smoke=not excluded_dir)
     for path, err in errors:
         print(f"[evaluate] WARNING: skipped {path}: {err}", file=sys.stderr)
     if errors and args.strict:
@@ -580,6 +582,17 @@ def main() -> int:
         return 4
     if not rows:
         print(f"[evaluate] no runs found under {args.runs}")
+        # Say WHY, when the only logs live in a directory the evaluator skips on purpose:
+        # demo/quick/smoke runs are plumbing checks, not report results.
+        hidden = sorted(p for p in Path(args.runs).rglob("*.json")
+                        if {"smoke", "demo", "quick", "tune"} & set(p.parts))
+        if hidden:
+            kinds = sorted({next(iter({"smoke", "demo", "quick", "tune"} & set(p.parts)))
+                            for p in hidden})
+            print(f"[evaluate] {len(hidden)} run log(s) exist only in "
+                  f"{'/'.join(kinds)} directories, which are excluded by design "
+                  f"(one-seed plumbing runs).")
+            print(f"[evaluate] To evaluate them anyway: --runs {hidden[0].parent}")
         return 1
 
     table = [r for r in aggregate(rows) if r["seeds"] >= args.min_seeds]

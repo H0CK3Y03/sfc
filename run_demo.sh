@@ -12,9 +12,27 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY=.venv/bin/python
+PY=${PY:-.venv/bin/python}
 if [ ! -x "$PY" ]; then
-  echo "error: .venv not found. Run:  bash install.sh" >&2
+  if [ "$PY" != ".venv/bin/python" ]; then
+    echo "error: PY=$PY is not executable" >&2
+    exit 1
+  fi
+  # No venv (e.g. python3-venv is missing on the VM): use the system interpreter if it can
+  # already import the dependencies, so nothing has to be installed.
+  if python3 -c "import torch, numpy, matplotlib, sklearn" 2>/dev/null; then
+    echo "note: .venv not usable; using the system python3 (dependencies already present)"
+    PY=python3
+  else
+    echo "error: no usable environment. Run:  bash install.sh" >&2
+    exit 1
+  fi
+fi
+# Whatever interpreter was chosen must actually have PyTorch; otherwise the failure would be
+# a traceback from deep inside the tests.
+if ! "$PY" -c "import torch" 2>/dev/null; then
+  echo "error: $PY cannot import torch." >&2
+  echo "       Run:  bash install.sh     (or  PY=/path/to/python3 bash run_demo.sh)" >&2
   exit 1
 fi
 

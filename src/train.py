@@ -91,6 +91,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--device", default="auto")
     p.add_argument("--force", action="store_true", help="re-run even if results exist")
     p.add_argument("--quiet", action="store_true")
+    p.add_argument("--verbose", action="store_true",
+                   help="print one line per epoch (convergence in the terminal)")
 
     args = p.parse_args(argv)
     # Cheap guards for values that would otherwise fail deep inside training (or, worse,
@@ -187,8 +189,8 @@ def early_sweep(predict_fn, y_test: np.ndarray, max_len: int) -> dict:
 # --------------------------------------------------------------------------------------
 # Training
 # --------------------------------------------------------------------------------------
-def train_torch(model, train_loader, val_loader, cfg: dict, device
-                ) -> tuple[dict, int, list]:
+def train_torch(model, train_loader, val_loader, cfg: dict, device,
+                verbose: bool = False) -> tuple[dict, int, list]:
     """Generic supervised training loop with early stopping.
 
     Loss: cross-entropy. For one window with true class c and logits z:
@@ -248,7 +250,12 @@ def train_torch(model, train_loader, val_loader, cfg: dict, device
         history.append(rec)
 
         # Model selection: keep the weights with the best VALIDATION macro-F1.
-        if val_metrics["f1_macro"] > best_f1:
+        improved = val_metrics["f1_macro"] > best_f1
+        if verbose:
+            print(f"  epoch {epoch:3d}  train loss {rec['train_loss']:.3f}  "
+                  f"val acc {rec['val_acc']:.3f}  val F1 {rec['val_f1_macro']:.3f}"
+                  f"{'  *best' if improved else ''}")
+        if improved:
             best_f1 = val_metrics["f1_macro"]
             best_epoch = epoch
             bad = 0
@@ -365,7 +372,8 @@ def main(argv: list[str] | None = None) -> int:
         test_loader = D.make_loader(x_te, y_te, 256, False)
 
         with Timer() as t_fit:
-            _, _, history = train_torch(model, train_loader, val_loader, cfg, device)
+            _, _, history = train_torch(model, train_loader, val_loader, cfg, device,
+                                       verbose=args.verbose)
 
         _, _, val_metrics = evaluate_torch(model, val_loader, device)
         _, _, test_metrics = evaluate_torch(model, test_loader, device)

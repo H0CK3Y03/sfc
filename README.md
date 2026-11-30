@@ -70,7 +70,9 @@ bash install.sh --cuda
 `install.sh` performs, in order:
 
 1. checks `python3 >= 3.9`,
-2. creates a local virtual environment in `./.venv` (nothing system-wide),
+2. creates a local virtual environment in `./.venv` (nothing system-wide); if the VM's
+   Python lacks pip/`ensurepip`, it first installs `python3-pip` + `python3*-venv`
+   (`--no-apt` disables that),
 3. installs PyTorch from the CPU or CUDA wheel index,
 4. installs `numpy`, `matplotlib`, `scikit-learn` from `requirements.txt`,
 5. downloads the dataset with `data/download.py` (≈ 61 MB, UCI ML Repository),
@@ -84,6 +86,33 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 python data/download.py
 python tests/test_attention.py
+```
+
+### If the VM has no `python3-venv` or `pip`
+
+Some images ship a Python without `ensurepip`, so `python3 -m venv` fails. `install.sh`
+deals with this by itself:
+
+1. if the interpreter has no pip/`ensurepip`, it installs the two system packages it needs
+   (`python3-pip` and `python3<version>-venv`) with the package manager — using `sudo` when
+   it is not run as root (this is the only step that needs administrator rights);
+2. it then creates the venv and installs PyTorch, or installs nothing at all when the
+   packages are already importable;
+3. if a system package cannot be installed, it falls back to a pip-less venv with
+   `--system-site-packages` and reports what it found.
+
+`--no-apt` disables step 1 for machines where touching the system is not allowed. In that
+case, or if the automatic install fails, do it once by hand and re-run:
+
+```bash
+sudo apt install -y python3-pip python3.14-venv   # normal user; as root, drop `sudo`
+bash install.sh --no-apt
+```
+
+If an interpreter on the machine already has PyTorch, no installation is needed at all:
+
+```bash
+PY=/usr/bin/python3.X bash run_demo.sh
 ```
 
 ## 3. Quick start
@@ -119,6 +148,9 @@ QUICK=1 bash run_experiment.sh         # tiny smoke version of the whole grid
 PLAN=1 QUICK=1 bash run_experiment.sh  # print the resolved plan, train nothing
 DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 .venv/bin/python src/evaluate.py       # tables + figures in results/
+bash run_evaluate.sh                   # tables from runs/main -> results/
+bash run_evaluate.sh --runs runs/demo  # inspect a demo run -> results_demo/
+bash run_explain.sh --class SITTING    # step through one window of the trained model
 ```
 
 The grid uses two seed lists: `SEEDS` for the headline comparison (E1) and `SEEDS3` for the
@@ -156,6 +188,7 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 | `--frac` | `1.0` | fraction of training windows used (data-efficiency experiment) |
 | `--val-mode` | `subject` | `subject` = hold out whole volunteers; `window` = random windows (leaky, for the leakage experiment) |
 | `--n-val-subjects` | `4` | how many volunteers form the validation set |
+| `--verbose` | off | print one line per epoch: train loss, validation accuracy and macro-F1 |
 | `--out` | `runs` | where JSON results and checkpoints are written |
 | `--device` | `auto` | `auto`, `cpu` or `cuda` |
 
@@ -165,6 +198,8 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 .
 ├── install.sh                 installation (no root, local venv)
 ├── run_demo.sh                short demonstration run (~2 min)
+├── run_evaluate.sh            rebuild tables and figures from runs/
+├── run_explain.sh             step-by-step walkthrough of one window
 ├── run_experiment.sh          full experiment grid (resumable)
 ├── requirements.txt
 ├── data/
@@ -191,7 +226,7 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 ├── slides/
 │   ├── slides.pdf             3-5 defence slides
 │   └── slides.tex             LaTeX source
-├── runs/                      per-run JSON logs + checkpoints (generated)
+├── runs/                      per-run JSON logs (shipped) + checkpoints (excluded)
 └── results/                   aggregated tables and figures (generated)
 ```
 
@@ -299,8 +334,10 @@ Rules that the whole pipeline follows (and that the report defends):
   predate fingerprinting (only the three re-run cosine seeds carry one), so their dataset
   cannot be verified retroactively. They come from the same download (see
   `data/raw/PROVENANCE.txt`), and the evaluator prints how many unverified records it is
-  trusting instead of pretending they were checked. `runs/` itself is not part of the
-  submission archive; the tables derived from it are in `results/`.
+  trusting instead of pretending they were checked. The **JSON logs of `runs/main` are part
+  of the archive** (~0.5 MB, no checkpoints), so a reader can reproduce every table and
+  figure with `bash run_evaluate.sh` without training anything; `results/` additionally
+  contains the produced tables and figures.
 * **Reproduction check.** Re-running the current code for the CNN and the transformer at
   seed 0 reproduces the stored test predictions and confusion matrices **exactly** (identical
   accuracy and macro-F1); the per-epoch training losses differ only in the fourth decimal

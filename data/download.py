@@ -132,7 +132,15 @@ def main() -> int:
     args = ap.parse_args()
 
     dest = Path(args.dest)
-    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"error: cannot create {dest}: {exc}", file=sys.stderr)
+        print("       If the installer was run as root earlier, the project directory may be",
+              file=sys.stderr)
+        print("       owned by root. Fix the ownership once, as your normal user:", file=sys.stderr)
+        print('           sudo chown -R "$USER:$USER" .', file=sys.stderr)
+        return 1
 
     if args.verify_only:
         return 0 if verify(dest) else 1
@@ -152,7 +160,17 @@ def main() -> int:
             outer.unlink()
         if not outer.exists():
             print(f"[download] {URL}")
-            urllib.request.urlretrieve(URL, outer, reporthook=_progress)
+            part = outer.with_suffix(".part")
+            try:
+                urllib.request.urlretrieve(URL, part, reporthook=_progress)
+            except Exception as exc:                   # noqa: BLE001 -- URLError, HTTPError, OSError
+                print(f"\nerror: download failed: {exc}", file=sys.stderr)
+                print("       Is this machine online? If not, copy an existing data/raw directory",
+                      file=sys.stderr)
+                print("       (or the archive) next to this project and re-run.", file=sys.stderr)
+                part.unlink(missing_ok=True)
+                return 1
+            part.replace(outer)      # only a COMPLETE archive gets the final name
             print()  # newline after the progress line
         else:
             print(f"[download] reusing cached archive {outer}")

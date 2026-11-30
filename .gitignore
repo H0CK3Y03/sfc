@@ -21,3 +21,4 @@ lecture-mapping.md
 *.vrb
 *.synctex.gz
 results_quick/
+results_*/

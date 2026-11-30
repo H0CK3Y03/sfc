@@ -17,7 +17,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY=${PY:-.venv/bin/python}
+if [ -z "${PY:-}" ]; then
+  if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=python3; fi
+fi
 DEVICE=${DEVICE:-auto}
 DEV="--device $DEVICE"
 

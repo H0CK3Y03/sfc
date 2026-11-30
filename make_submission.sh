@@ -47,7 +47,7 @@ NAME="${VARIANT}-${LOGIN}.zip"
 # not a submission, and silently shipping one is worse than refusing.
 REQUIRED_FILES=(
   README.md CHECKLIST.md requirements.txt .gitattributes
-  install.sh run_demo.sh run_experiment.sh make_submission.sh
+  install.sh run_demo.sh run_evaluate.sh run_explain.sh run_experiment.sh make_submission.sh
   report/report.pdf report/report.tex slides/slides.pdf slides/slides.tex
   data/download.py
   src/attention.py src/data.py src/evaluate.py src/explain.py src/models.py
@@ -63,6 +63,11 @@ for f in "${REQUIRED_FILES[@]}"; do
     missing=1
   fi
 done
+if ! find runs/main -name '*.json' -print -quit 2>/dev/null | grep -q .; then
+  echo "error: no run logs under runs/main -- the archive would not be re-evaluable" >&2
+  missing=1
+fi
+
 if [ "$missing" -ne 0 ]; then
   echo "refusing to build an incomplete archive" >&2
   echo "(any archive from a previous run, if present, was left untouched)" >&2
@@ -72,11 +77,17 @@ fi
 rm -f "$NAME"
 # -r = recursive, -9 = best compression.
 # -x = exclude: generated/huge/regenerable things.
+# Per-run JSON logs of the canonical grid DO ship (~0.5 MB): they let a reader reproduce
+# every table and figure with `bash run_evaluate.sh` without training. Checkpoints (20 MB)
+# and scratch directories do not.
 zip -r -9 "$NAME" . \
   -x ".venv/*" \
-  -x "runs/*" \
+  -x "runs/*/ckpt/*" \
+  -x "runs/demo/*" -x "runs/quick/*" -x "runs/smoke/*" -x "runs/tune/*" \
   -x "results_quick/*" \
   -x "results/demo/*" \
+  -x "results_demo/*" \
+  -x "results_tune/*" \
   -x "data/raw/*" \
   -x "presentations/*" \
   -x "assignment.txt" \
@@ -89,6 +100,6 @@ zip -r -9 "$NAME" . \
 
 echo "created $NAME"
 echo
-unzip -l "$NAME" | tail -n +4 | head -40
+unzip -l "$NAME" | tail -n +4 | sed -n '1,40p'   # sed reads all input (no SIGPIPE)
 echo
 echo "total size: $(du -h "$NAME" | cut -f1)"
