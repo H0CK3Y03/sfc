@@ -73,6 +73,71 @@ def validate_head(head: int, n_heads: int) -> None:
         raise ValueError(f"--head must be in [0, {n_heads - 1}], got {head}")
 
 
+def timestep_sweep(model, window: np.ndarray, stride: int = 8):
+    """Classify from every prefix of the window: t = 0, stride, 2*stride, ..., T-1.
+
+    This is the "step through the timesteps" view. With a causal mask, the readout at
+    position t summarises exactly timesteps 0..t, so one forward pass gives the model's
+    answer after 1, 9, 17 ... samples -- the decision forming over time.
+
+    Returns (positions, predictions, confidence, top_keys):
+        positions    list of 0-based readout positions (the last timestep is always included)
+        predictions  predicted class at each position
+        confidence   probability of the FINAL prediction at each position
+        top_keys     key timestep that receives most attention at each position (heads averaged)
+    """
+    if model.mask_mode != "causal":
+        raise ValueError("the timestep sweep needs a causal model: with a bidirectional mask "
+                         "a position sees the whole window, so 'prefix' has no meaning")
+    x = torch.from_numpy(window).float().unsqueeze(0)
+    n = x.size(1)
+    positions = sorted(set(range(0, n, stride)) | {n - 1})   # always end on the full window
+    with torch.no_grad():
+        logits = model.forward_positions(x, positions)[0]     # (K, n_classes)
+        probs = torch.softmax(logits, dim=-1)
+        _, maps = model.forward_with_attention(x)
+    att = maps[0][0].mean(dim=0)                              # (T, T), averaged over heads
+    predictions = probs.argmax(dim=-1)
+    final = int(predictions[-1])
+    confidence = probs[:, final]
+    top_keys = [int(att[t].argmax()) for t in positions]
+    return positions, predictions.tolist(), confidence.tolist(), top_keys
+
+
+def print_timestep_sweep(model, positions, predictions, confidence, top_keys) -> None:
+    print(f"\n{'t':>4} {'time':>7} {'predicted':<18} {'p(final)':>8}   {'top key':>7}")
+    for t, p, c, k in zip(positions, predictions, confidence, top_keys):
+        print(f"{t + 1:>4} {(t + 1) / 50:>6.2f}s {CLASS_NAMES[p]:<18} {c:>8.3f}   "
+              f"{k:>7}   (lag {t - k})")
+
+
+def save_timestep_figure(positions, predictions, confidence, final_label: str,
+                         true_label: int, path: Path) -> None:
+    """Two panels: confidence of the final answer, and the predicted class over time."""
+    steps = [t + 1 for t in positions]                        # timesteps used
+    fig, axes = plt.subplots(2, 1, figsize=(7.4, 5.4), sharex=True)
+
+    ax = axes[0]
+    ax.plot(steps, confidence, marker="o", markersize=3, linewidth=1.4)
+    ax.set_ylabel(f"P({final_label})")
+    ax.set_ylim(0, 1)
+    ax.set_title(f"Decision forming over time (true: {CLASS_NAMES[true_label]})")
+
+    ax = axes[1]
+    ax.step(steps, predictions, where="post", linewidth=1.4)
+    ax.set_yticks(range(len(CLASS_NAMES)))
+    ax.set_yticklabels([c.replace("WALKING_", "WALK_") for c in CLASS_NAMES], fontsize=8)
+    ax.set_xlabel("timesteps used (50 Hz, so 50 steps = 1 s)")
+    ax.set_ylabel("predicted class")
+
+    for ax in axes:
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(path.with_suffix(f".{ext}"), dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
 @torch.no_grad()
 def step_through(model, window: np.ndarray, head: int = 0) -> dict:
     """Run one window through the model manually, keeping the first block's intermediates.
@@ -292,6 +357,10 @@ def main() -> int:
                     help="window index: within the chosen class, or within the whole test set "
                          "when --class is omitted")
     ap.add_argument("--head", type=int, default=0, help="attention head to print (0-based)")
+    ap.add_argument("--timesteps", action="store_true",
+                    help="also classify from every prefix (causal models): the decision over time")
+    ap.add_argument("--stride", type=int, default=8,
+                    help="step for --timesteps (default 8; the last timestep is always included)")
     ap.add_argument("--data-dir", default="data/raw")
     ap.add_argument("--out", default="results")
     ap.add_argument("--allow-legacy-checkpoint", action="store_true",
@@ -344,6 +413,22 @@ def main() -> int:
     name = f"inspect_{CLASS_NAMES[true_label].lower()}"
     save_figure(out, true_label, args.head, out_dir / name)
     print(f"[explain] wrote {out_dir / (name + '.png')} (and .pdf)")
+
+    if args.timesteps:
+        if args.stride < 1:
+            print("error: --stride must be >= 1", file=sys.stderr)
+            return 2
+        try:
+            pos, pred, conf, keys = timestep_sweep(model, window, args.stride)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"\n[timesteps] classifying from every prefix, stride {args.stride}")
+        print_timestep_sweep(model, pos, pred, conf, keys)
+        final_label = CLASS_NAMES[pred[-1]]
+        save_timestep_figure(pos, pred, conf, final_label, true_label,
+                            out_dir / f"inspect_{CLASS_NAMES[true_label].lower()}_timesteps")
+        print(f"[explain] wrote {out_dir}/inspect_{CLASS_NAMES[true_label].lower()}_timesteps.png")
     return 0
 
 

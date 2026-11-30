@@ -1,11 +1,6 @@
 % ---------------------------------------------------------------------------------------
-%  SFC project -- defence slides (3-5 slides, ~3 minutes)
-%
 %  Build:  pdflatex slides.tex
 %  Output: slides.pdf
-%
-%  Fill in \studentname / \studentlogin below. Keep the talk under three minutes: the
-%  remaining seven minutes of the defence are questions.
 % ---------------------------------------------------------------------------------------
 \documentclass[aspectratio=169,10pt]{beamer}
 
@@ -40,7 +35,7 @@
   \vspace{-0.4cm}
   \begin{center}
     \small
-    \emph{Answer in one line: it matches a small CNN, but does not beat it ---
+    \emph{Answer in one line: it nearly matches a small CNN, but does not beat it ---
     and the measurements explain why.}
   \end{center}
 \end{frame}
@@ -52,19 +47,19 @@
   \end{equation*}
 
   \begin{itemize}
-    \item $Q=XW_Q,\;K=XW_K,\;V=XW_V$: three learned views of the same window;
+    \item $Q=XW_Q,\;K=XW_K,\;V=XW_V$: three learned views of the same window,
           softmax rows $\rightarrow$ a differentiable lookup.
-    \item $1/\sqrt{d_k}$: keeps scores at unit variance; without it softmax saturates and the
+    \item $1/\sqrt{d_k}$: keeps scores at unit variance, without it softmax saturates and the
           gradient dies (measured: max weight $>0.99$).
-    \item 4 heads concatenated and mixed by $W_O$; sinusoidal positions added to every timestep.
+    \item 4 heads concatenated and mixed by $W_O$, sinusoidal positions added to every timestep.
     \item Causal mask $\Rightarrow$ position $t$ sees only $0..t$, so ``classify from $k$
           samples'' is \emph{exact}, not an approximation.
   \end{itemize}
 
   \vspace{0.2cm}
   \footnotesize
-  Written by hand ($\sim$40 lines); \texttt{torch.nn.MultiheadAttention} used only as a test
-  reference: outputs agree to $<10^{-5}$, 31 unit tests in total.
+  Written by hand ($\sim$40 lines), \texttt{torch.nn.MultiheadAttention} used only as a test
+  reference: outputs agree to $<10^{-5}$, 32 unit tests in total.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 3
@@ -93,11 +88,11 @@
   \textbf{Fairness and statistics}
   \begin{itemize}
     \footnotesize
-    \item identical windows, splits and metrics for all models; one optimiser budget
+    \item identical windows, splits and metrics for all models, one optimiser budget
           (AdamW) shared by the three neural models
-    \item 3 seeds per stochastic model (deterministic baselines once);\
+    \item 3 seeds per stochastic model (deterministic baselines once),\
           test set held out until training ends, then used once for final and prefix metrics
-    \item differences reported as \emph{paired} 95\,\% bootstrap intervals;
+    \item differences reported as \emph{paired} 95\,\% bootstrap intervals,
           with 3 seeds the smallest sign-flip $p$ is $0.25$, so zero-crossing
           intervals are called ``not distinguishable''
   \end{itemize}
@@ -133,7 +128,7 @@
 
   \vspace{0.1cm}
   \footnotesize
-  CNN is saturated with \textbf{296 windows}; the transformer gains $\sim$1 point per
+  CNN is saturated with \textbf{296 windows}, the transformer gains $\sim$1 point per
   doubling and is still behind at 100\,\%.
 \end{frame}
 
@@ -145,20 +140,13 @@
           $+0.9$ points, interval includes zero, $\sim$3$\times$ slower.
     \item \textbf{Attention is only mildly selective.} Entropy 0.77--0.84
           (causal) and 0.80--0.87 (bidirectional) against a uniform baseline of 1.0,
-          measured over all 2947 test windows; removing positional encoding did not hurt. The pattern is consistent with
+          measured over all 2947 test windows, removing positional encoding did not hurt. The pattern is consistent with
           weighted averaging, while the CNN gets locality for free.
-    \item \textbf{The one consistent gain:} the anytime objective ($+2.3$ points, 3/3 seeds;
+    \item \textbf{The one consistent gain:} the anytime objective ($+2.3$ points, 3/3 seeds,
           mask alone $+0.2$). One causal model gives an exact
           accuracy-versus-observation-budget curve: \textbf{85\,\% from 0.32\,s of sensor data},
-          90\,\% from 2.56\,s (three-seed means; sensor time, not a compute benchmark).
+          90\,\% from 2.56\,s (three-seed means, sensor time, not a compute benchmark).
   \end{itemize}
-
-  \vspace{0.25cm}
-  \begin{block}{Limitations I will defend}
-    \footnotesize
-    one dataset, one phone placement, 3 seeds, no augmentation, no pre-training;
-    the result is about \emph{this task and this budget}, not about transformers in general.
-  \end{block}
 \end{frame}
 
 \end{document}

@@ -121,7 +121,7 @@ PY=/usr/bin/python3.X bash run_demo.sh
 bash run_demo.sh
 ```
 
-Runs the 31 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
+Runs the 32 correctness tests, trains a small causal transformer for 3 epochs on 20 % of the
 data (≈ 1–2 min on CPU), and writes example attention figures to `results/demo/`.
 
 Look inside the network, step by step (good preparation for the defence):
@@ -151,6 +151,7 @@ DEVICE=cuda bash run_experiment.sh     # if a GPU is available
 bash run_evaluate.sh                   # tables from runs/main -> results/
 bash run_evaluate.sh --runs runs/demo  # inspect a demo run -> results_demo/
 bash run_explain.sh --class SITTING    # step through one window of the trained model
+bash run_explain.sh --timesteps        # classify from every prefix: the decision over time
 ```
 
 The grid uses two seed lists: `SEEDS` for the headline comparison (E1) and `SEEDS3` for the
@@ -215,7 +216,7 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 │   ├── explain.py             step-by-step forward pass for one window (for the defence)
 │   └── utils.py               seeding, metrics, JSON logging
 ├── tests/
-│   └── test_attention.py      31 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
+│   └── test_attention.py      32 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
 ├── docs/
 │   └── lecture-mapping.md     which lecture slide each piece of code implements
 ├── report/
@@ -287,6 +288,7 @@ the hand-written version produces the same numbers.
 | `explain_validates_index_and_head` | the walkthrough rejects negative/out-of-range window and head indices |
 | `load_checkpoint_preserves_filesystem_errors` | a missing checkpoint raises `FileNotFoundError`, not a format error |
 | `explain_matches_model_probabilities` | the manual walkthrough equals the model for both masks and pre/post-LN |
+| `explain_timestep_sweep` | the prefix sweep ends on the full window, never looks ahead, and matches the model |
 | `config_signature_detects_differences` | two runs differing only in an omitted setting are not merged |
 | `cosine_positional_encoding` | the cosine-only ablation still gives every position a unique vector |
 
@@ -370,10 +372,12 @@ saw it.
 Training times are the fastest observed run per variant on 16 CPU cores (no GPU).
 
 **Reading the table.** Every deep model clearly beats the classical baseline and the trivial
-floor, so the pipeline works. But the best transformer (90.0 ± 2.0) and the CNN
-(91.5 ± 1.1) are **within one standard deviation of each other**: at comparable size and
-with ~5.9 k training windows, self-attention does not clearly beat local convolution, and it
-costs ~20× more compute.
+floor, so the pipeline works. But the best transformer (90.0 ± 2.0) and the CNN (91.5 ± 1.1)
+are **not separable with three seeds**: the paired difference is −1.5 points with a 95 %
+interval of [−4.1, +0.6], i.e. the data cannot detect a difference — which is not evidence
+that they are equivalent. The bidirectional variant is clearly behind (−3.8, [−5.6, −2.0]).
+At comparable size and with ~5.9 k training windows, self-attention does not clearly beat
+local convolution, and it costs ~20× more compute.
 
 ### 8.2 Data efficiency
 

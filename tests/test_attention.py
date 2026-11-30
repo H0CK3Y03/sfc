@@ -989,6 +989,46 @@ def test_explain_matches_model_probabilities() -> None:
 
 
 # --------------------------------------------------------------------------------------
+# 23. The per-timestep sweep (classify from every prefix)
+# --------------------------------------------------------------------------------------
+def test_explain_timestep_sweep() -> None:
+    """The sweep must cover the window, end on the full window, and match the model.
+
+    With a causal mask, position t summarises timesteps 0..t, so the sweep is the "decision
+    forming over time" view. It must never look into the future (key <= t) and its last
+    readout must equal the model's ordinary prediction.
+    """
+    import numpy as np
+    import torch
+
+    from explain import timestep_sweep
+    from models import TransformerClassifier
+
+    torch.manual_seed(0)
+    model = TransformerClassifier(d_model=16, n_heads=2, depth=2, dropout=0.0,
+                                  mask_mode="causal", pos_mode="sin", max_len=16)
+    model.eval()
+    w = np.random.default_rng(0).normal(size=(16, 9)).astype(np.float32)
+
+    pos, pred, conf, keys = timestep_sweep(model, w, stride=4)
+    assert pos == [0, 4, 8, 12, 15], pos          # stride, plus the final timestep
+    assert len(pred) == len(conf) == len(keys) == len(pos)
+    assert all(0 <= k <= t for t, k in zip(pos, keys)), "a key cannot lie in the future"
+    assert all(0.0 <= c <= 1.0 for c in conf)
+    with torch.no_grad():
+        assert int(pred[-1]) == int(model(torch.from_numpy(w).unsqueeze(0)).argmax())
+
+    bidirectional = TransformerClassifier(d_model=16, n_heads=2, depth=1, dropout=0.0,
+                                          mask_mode="none", pos_mode="sin", max_len=16)
+    try:
+        timestep_sweep(bidirectional, w)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the sweep must reject a bidirectional model")
+
+
+# --------------------------------------------------------------------------------------
 # Plain-python runner (no pytest required)
 # --------------------------------------------------------------------------------------
 def main() -> int:

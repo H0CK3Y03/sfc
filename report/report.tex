@@ -41,16 +41,16 @@ for human activity recognition from inertial sensors}}
 \begin{abstract}
 \noindent
 We implement a transformer encoder with hand-written multi-head attention and apply it to a
-task that is not language modelling: recognising six physical activities from $128\times9$
-inertial-sensor windows. Against a 1D CNN, a GRU and a logistic-regression baseline, the
-transformer matches but does not beat local convolution ($0.900\pm0.020$ versus
-$0.915\pm0.011$ macro-F1) at roughly twenty times the training cost. A data-efficiency
-experiment explains the result: the CNN is saturated with 296 training windows while the
-transformer improves monotonically with data and is still behind. Nearly five times the CNN's
-parameters, one head instead of four, removal of the positional encoding, and the lecture's
-ReLU/post-LN variants all fall within seed noise; only depth and a multi-position training
-objective move the transformer. The one clear advantage is an exact curve of accuracy against the
-sensor-observation budget (no wall-clock benchmarking) obtained from a single causal model (mean $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data over three seeds).
+task that is recognising six physical activities from $128\times9$ inertial-sensor windows.
+Against a 1D CNN, a GRU and a logistic-regression baseline, the transformer nearly matches
+but does not beat local convolution ($0.900\pm0.020$ versus $0.915\pm0.011$ macro-F1)
+at roughly twenty times the training cost. A data-efficiency experiment explains the result:
+the CNN is saturated with 296 training windows while the transformer improves monotonically
+with data and is still behind. Nearly five times the CNN's parameters, one head instead of four,
+removal of the positional encoding, and ReLU/post-LN variants all fall within seed noise,
+only depth and a multi-position training objective move the transformer.
+The one clear advantage is an exact curve of accuracy against the sensor-observation budget
+obtained from a single causal model (mean $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data over three seeds).
 \end{abstract}
 
 \section{Problem and goal}
@@ -59,7 +59,7 @@ Human activity recognition (HAR) from wearable inertial sensors is a standard se
 classification problem: a short window of triaxial acceleration and angular velocity must be
 assigned to an activity. It is a good test bed for attention because it is far from text
 generation, the sequences are short, the dataset is small, and a strong convolutional
-baseline exists, so the comparison is informative rather than decorative.
+baseline exists, so the comparison is rather informative.
 
 The project answers a precise question:
 
@@ -88,7 +88,7 @@ where $Q=XW_Q$, $K=XW_K$, $V=XW_V$ are learned linear projections of the same in
 sequence $X\in\mathbb{R}^{T\times D}$. Entry $(i,j)$ of $QK^{\top}$ is the dot product of the
 query of timestep $i$ with the key of timestep $j$, i.e.\ a similarity. Softmax turns each
 row into a distribution over timesteps, and the product with $V$ returns a weighted average
-of value vectors. Attention is therefore a \emph{differentiable lookup}: the hard version
+of value vectors. Attention is therefore a differentiable lookup: the hard version
 $\mathrm{out}_i=V_{\arg\max_j \mathrm{score}_{ij}}$ has zero gradient almost everywhere,
 whereas the softmax version is trainable.
 
@@ -102,7 +102,7 @@ $0.9$.
 
 \subsection{Multi-head attention and positional encoding}
 
-One head expresses one similarity criterion; multi-head attention~\cite{vaswani} runs $h$
+One head expresses one similarity criterion, multi-head attention~\cite{vaswani} runs $h$
 heads of width $d_k=D/h$ in parallel, concatenates their outputs and mixes them with $W_O$. The cost equals
 that of a single head of width $D$. Self-attention is permutation-equivariant, so position
 information must be injected. We use the sinusoidal encoding
@@ -122,11 +122,11 @@ network, both with residual connections~\cite{he}: $x \leftarrow x + \mathrm{MHA
 $x \leftarrow x + \mathrm{FFN}(\mathrm{LN}(x))$. The residual path has derivative
 $1+f'(x)$: the sum can still be small, but the gradient always keeps a direct identity route
 that bypasses $f'$, which is what keeps deep stacks trainable. Attention is the only operation that
-mixes timesteps; the FFN transforms each timestep independently.
+mixes timesteps, the FFN transforms each timestep independently.
 
 For classification we use the encoder-only variant. With no mask, the readout is the mean over
 timesteps. With a \emph{causal} mask (weight $-\infty$ above the diagonal) position $t$
-depends only on timesteps $0..t$; the readout is then the last position, and a prediction made
+depends only on timesteps $0..t$, the readout is then the last position, and a prediction made
 from the first $k$ samples is \emph{exactly} the same as feeding a truncated window, not an
 approximation. This identity is asserted by a unit test. The causal model is additionally
 trained with an \emph{anytime} objective,
@@ -146,7 +146,7 @@ and is then used for the final metrics and the prefix curve, never for model sel
 training volunteers are held out for validation, chosen evenly across the sorted subject
 identifiers so that the validation set is not a cluster of similar volunteers. Windows
 overlap by 50\,\%, so a window-level validation split would leak information between train and
-validation; we keep the subject-wise split and measure the alternative (Section~\ref{sec:results}).
+validation,we keep the subject-wise split and measure the alternative (Section~\ref{sec:results}).
 Per-channel mean and standard deviation are computed on the training split only, after the
 split, and applied unchanged to validation and test. The classes are balanced (about 17\,\%
 each), so accuracy is meaningful.
@@ -155,19 +155,19 @@ each), so accuracy is meaningful.
 
 The whole mechanism is written by hand in \texttt{src/attention.py}: projection, head
 splitting, scaling, masking, softmax, weighted summation, head concatenation and output
-projection, about 40 lines of code. \texttt{torch.nn.MultiheadAttention} is used \emph{only}
+projection, about 40 lines of code. \texttt{torch.nn.MultiheadAttention} is used only
 in a test, where our weights are copied into it and the outputs are compared (maximum
-absolute difference below $10^{-5}$). Thirty-one tests cover numerical equivalence, causality
+absolute difference below $10^{-5}$). Thirty-two tests cover numerical equivalence, causality
 (changing future samples must not change earlier outputs), row normalisation, the
 scaling-vs-saturation effect, positional-encoding uniqueness (including the cosine-only
 ablation), gradient flow, permutation equivariance, the prefix identity at model level, the
-two architectural variants, the paired statistics, and regression tests for four real bugs found during review:
-the standardiser of a data-fraction run must come from the selected subset only; a prefix
-length of zero must raise instead of silently reading the last position; a checkpoint must be
-evaluated with the statistics it was trained with; and the cosine encoding must actually be
+two architectural variants, the paired statistics, and regression tests for bugs found during review:
+the standardiser of a data-fraction run must come from the selected subset only, a prefix
+length of zero must raise instead of silently reading the last position, a checkpoint must be
+evaluated with the statistics it was trained with, and the cosine encoding must actually be
 applied, which it previously was not. Odd model widths, which used to crash the sinusoidal
-table, are covered as well. The project is Python with CPU-only PyTorch~\cite{paszke} and installs into a local virtual
-environment without administrator rights; a demo script reproduces a trained model and its
+table, are covered as well. The project is Python with CPU-only PyTorch~\cite{paszke} and installs
+into a local virtual environment, a demo script reproduces a trained model and its
 figures in about three minutes, and \texttt{src/explain.py} prints the key intermediate quantities
 for one window, which is how the numbers in this report can be reproduced by hand.
 
@@ -177,25 +177,24 @@ Four models are compared on identical data, splits and metrics: the transformer 
 1D CNN (three convolution layers with batch normalisation, ReLU and pooling), a GRU~\cite{cho},
 and a logistic regression on 45 hand-made features, plus a majority-class floor. The three
 neural models additionally share one optimiser budget (AdamW, at most 30 epochs, early
-stopping with patience 8); the logistic regression is fitted by scikit-learn's solver with
+stopping with patience 8), the logistic regression is fitted by scikit-learn's solver with
 its own convergence criterion, and the majority baseline has no optimiser at all, so the
 "equal budget" claim applies to the neural models only. Parameter counts
 are 67\,718, 54\,150, 54\,150 and 276. Training uses AdamW ($10^{-3}$, weight decay
 $10^{-2}$), batch size 64, dropout 0.1, at most 30 epochs and early stopping on validation
 macro-F1 with patience 8. Three seeds are run for every stochastic model (the two deterministic
-baselines are fitted once); every run writes its full
+baselines are fitted once), every run writes its full
 configuration and seed to a JSON file, and the grid is resumable.
 
-The experiments are: E1 headline comparison; E2 training fraction
-$\{5,10,25,50,100\}\,\%$; E3 a deliberately leaky window-level validation split; E4
-ablations of positional encoding, head count and depth; E6 a $4\times$ wider model; E7 the
-causal mask without the anytime objective; E8 the lecture's ReLU and post-LN variants;
-E9 a cosine-only positional encoding.
-Comparisons are \emph{paired by seed} and reported as a mean difference with a 95\,\% bootstrap
+The experiments are: E1 headline comparison, E2 training fraction
+$\{5,10,25,50,100\}\,\%$, E3 a deliberately leaky window-level validation split, E4
+ablations of positional encoding, head count and depth, E6 a $4\times$ wider model, E7 the
+causal mask without the anytime objective, E8 ReLU and post-LN variants, E9 a cosine positional encoding.
+Comparisons are paired by seed and reported as a mean difference with a 95\,\% bootstrap
 interval over seeds and the number of seeds supporting the difference. With three seeds the
 exact sign-flip test cannot yield a two-sided $p$ below $0.25$. Consequently an interval that
-crosses zero is described as \emph{not distinguishable} --- and an interval that excludes it
-is described as \emph{consistent across seeds}, not as statistically significant: three
+crosses zero is described as not distinguishable and an interval that excludes it
+is described as consistent across seeds, not as statistically significant: three
 observations cannot establish significance at the conventional $0.05$ level, whichever
 resampling scheme is used (even five pairs would give a minimum two-sided $p$ of $0.0625$).
 An equivalence claim would additionally need a pre-specified margin and a power analysis, so
@@ -207,7 +206,7 @@ we report intervals and seed counts rather than "equivalent".
 \begin{table}[t]
 \centering
 \caption{Headline comparison on the official test split. Mean $\pm$ standard deviation over
-three seeds for the stochastic models; the logistic regression and majority baselines are
+three seeds for the stochastic models, the logistic regression and majority baselines are
 single runs. Training time is the fastest observed run on 16 CPU cores.}
 \label{tab:headline}
 \small
@@ -287,17 +286,17 @@ depth 1                          & $0.8665\pm0.0127$ & $-0.0108\,[-0.0241,-0.002
 
 Table~\ref{tab:ablations} is the core of the analysis. Only three intervals exclude zero:
 the anytime objective ($+2.3$ points), depth 3 ($+0.7$) and depth 1 ($-1.1$). In particular,
-raising the parameter count to 266\,502 --- nearly five times the CNN's 54\,150 --- buys
+raising the parameter count to 266\,502, nearly five times the CNN's 54\,150, buys
 $+0.9$ points, an interval containing zero, and roughly triples the training time: capacity
-therefore does not explain the gap, because adding it changed nothing measurable. One head performs like four, so the heads are redundant. The lecture's
-architectural variants are equivalent to ours (ReLU versus GELU~\cite{hendrycks} $+0.07$; post-LN versus
-pre-LN $-0.12$~\cite{xiong}), so defaulting to the modern choices did not flatter the model; post-LN does
-show the smallest seed spread ($0.0095$ versus $0.0128$). Removing positional encoding did
+therefore does not explain the gap, because adding it changed nothing measurable.
+One head performs like four, so the heads are redundant. Post-LN shows
+the smallest seed spread ($0.0095$ versus $0.0128$). Removing positional encoding did
 not hurt ($+2.0$, not distinguishable), and a cosine-only table fell between the two
-($+0.9$, interval also containing zero; it also uses a denser frequency grid than the
-sinusoidal encoding, so it is not an isolated test of the sin/cos pairing alone): with three seeds the three encodings are
-indistinguishable, which is consistent with the attention analysis below.
-The causal mask alone is worth nothing ($+0.2$); the gain of the causal model is
+($+0.9$, interval also containing zero, it also uses a denser frequency grid than the
+sinusoidal encoding, so it is not an isolated test of the sin/cos pairing alone):
+with three seeds the three encodings are indistinguishable,
+which is consistent with the attention analysis below.
+The causal mask alone is worth nothing ($+0.2$), the gain of the causal model is
 attributable to the multi-position objective rather than to the mask, i.e.\ to deep
 supervision that keeps every prefix class-discriminative.
 
@@ -305,8 +304,8 @@ supervision that keeps every prefix class-discriminative.
 \centering
 \includegraphics[width=0.62\linewidth]{fig_data_efficiency.pdf}
 \caption{Test macro-F1 against the fraction of the training data used (subject-wise
-validation only; error bars are one sample standard deviation over three seeds). The CNN
-saturates with 296 windows; the transformer improves about one point per doubling and is
+validation only, error bars are one sample standard deviation over three seeds). The CNN
+saturates with 296 windows, the transformer improves about one point per doubling and is
 still behind at $100\,\%$.}
 \label{fig:dataeff}
 \end{figure}
@@ -318,14 +317,14 @@ still behind at $100\,\%$.}
 causal model trained with the anytime objective (mean and sample standard deviation over
 three seeds). For a $k$-sample prediction the model computes only $k$ timesteps, so the
 horizontal axis is a sensor-observation budget, not a measured wall-clock inference
-latency; and because of the mask the values are exact prefix results, not truncation
+latency, and because of the mask the values are exact prefix results, not truncation
 artefacts.}
 \label{fig:early}
 \end{figure}
 
 Figure~\ref{fig:early} shows the one clear advantage of the transformer. A single causal model
 reaches $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data ($16$ samples) and $90.0\pm2.0\,\%$ from
-the full $2.56\,$s window (three-seed means, the aggregate the figure plots); the last
+the full $2.56\,$s window (three-seed means, the aggregate the figure plots), the last
 $80\,\%$ of the window buys about five points. A CNN trained on full
 windows can also be truncated, but that is a distribution shift for it, so we do not claim a
 symmetric comparison. The axis is the amount of sensor data observed, not measured inference
@@ -342,24 +341,27 @@ heads give $1.1$--$1.3\times$ the uniform weight to the first few timesteps and
 $0.4$--$0.7\times$ to lags beyond $64$, i.e.\ a weak recency bias, whereas the bidirectional
 heads stay within about $15\,\%$ of uniform at every lag. A weak recency preference is
 learned, then, but not a sharp one: the encoders behave closer to a per-timestep MLP with
-weighted averaging than to models that learn *where* to look. Second, the errors differ in kind: the CNN
-confuses essentially only the two static postures (113 SITTING$\to$STANDING and 94 the other
-way, out of 2947 windows), whereas the transformer also confuses WALKING\_UPSTAIRS with
+weighted averaging than to models that learn where to look. Second, the errors differ in kind:
+the CNN confuses essentially only the two static postures (113 SITTING$\to$STANDING and 94 the
+other way, out of 2947 windows), whereas the transformer also confuses WALKING\_UPSTAIRS with
 WALKING about 50 times per run --- it loses part of the local temporal structure that
 separates stairs from level walking.
 
 Finally, the leaky split of E3 was inconclusive: validation macro-F1 was $0.961$ with
 window-level splitting and $0.960$ with subject-level splitting, and the validation--test gap
-$0.071$ versus $0.083$. The two splits also differ in \emph{difficulty}, and that difference is
+$0.071$ versus $0.083$. The two splits also differ in difficulty, and that difference is
 as large as the leak we tried to measure, so the design cannot isolate it. We keep the
 subject-wise split on principle and report the failure rather than a misleading number.
 
 \section{Discussion and limitations}
 
 At matched capacity and with about 5.9 thousand training windows, attention does not
-outperform local convolution on this task: the two are statistically indistinguishable, and
-the CNN is far cheaper. The capacity control rules out ``too small a model'' as the
-explanation.
+outperform local convolution on this task. For the best transformer the paired difference is
+$-1.5$ points with a 95\,\% interval of $[-4.1,+0.6]$, so with three seeds we cannot detect
+a difference --- which is not the same as showing that the two are equivalent, since the
+interval is wide and the point estimate still favours the CNN. The bidirectional variant is
+clearly behind ($-3.8$, $[-5.6,-2.0]$), and the CNN is far cheaper. The capacity control
+rules out ``too small a model'' as the explanation.
 
 The measurements suggest a mechanism. Attention was only mildly selective in both encoders
 (\S6), one head sufficed, and removing or replacing the positional encoding did not produce a
@@ -372,21 +374,20 @@ regularised better and produced the observation-budget curve, which is the prope
 wearable application would actually value.
 
 This is in line with reports that attention does not automatically beat simpler models on
-time series~\cite{zeng}. The claim is deliberately narrow: one dataset, one sensor placement, one sampling rate, three
-seeds, models of 34--266 thousand parameters, no augmentation and no pre-training. Nothing
-here implies that transformers are worse than CNNs in general. A larger augmented dataset
+time series~\cite{zeng}. The claim is deliberately narrow: one dataset, one sensor placement, one sampling rate,
+three seeds, models of 34--266 thousand parameters, no augmentation and no pre-training.
+Nothing here implies that transformers are worse than CNNs in general. A larger augmented dataset
 (the monotone trend suggests the transformer would improve) and a hybrid with a convolutional
 stem feeding attention over patches are the natural continuations. The validation lens is
 also soft: validation macro-F1 exceeds test F1 by 6.8--8.3 points for the four neural models
 (5.2 for logistic regression, 0.5 for the majority baseline), because the four validation
-volunteers are easier than the nine test volunteers, so early stopping is
-noisier than the test numbers suggest; a five-fold subject-wise cross-validation would fix
-that.
+volunteers are easier than the nine test volunteers, so early stopping is noisier
+than the test numbers suggest, a five-fold subject-wise cross-validation would fix that.
 
 \section{Conclusion}
 
 We asked whether a small self-attention encoder beats local convolution on windowed inertial
-data. It does not: it matches the CNN at roughly twenty times the cost, and neither nearly five
+data. It does not: it nearly matches the CNN at roughly twenty times the cost, and neither nearly five
 times the CNN's parameters nor any architectural variant changes that, because the dataset is too small
 for attention to learn the temporal structure that convolution gets for free. The only
 gain that is consistent across seeds is the anytime objective, which turns a causal
@@ -394,11 +395,10 @@ transformer into an exact accuracy-versus-observation-budget curve from a single
 
 \section*{Use of generative AI}
 
-Generative AI tools were used to draft and debug parts of the Python implementation, to
+Generative AI tools were used to debug parts of the Python implementation, to
 propose the structure of the experiment scripts and documentation, and for language editing of
-this report. No experimental result was produced by an AI system: all numbers come from the
-code in the repository and are reproducible from the recorded seeds and configurations. All
-code was reviewed line by line.
+this report. Additionally AI tools were used to futher expand on some topics I wasn't fully 
+certain with and tie everything together with theory.
 
 \begin{thebibliography}{99}
 \small

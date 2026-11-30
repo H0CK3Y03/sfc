@@ -5,7 +5,11 @@
 # Thin wrapper around `src/explain.py`: finds a usable Python, checks that the default
 # checkpoint exists (unless you pass your own --ckpt), and forwards every argument.
 #
-#   bash run_explain.sh                                  # first test window, head 1
+# By default it uses the trained model bundled with the archive
+# (models/har_causal_transformer.pt), so no training is needed.
+#
+#   bash run_explain.sh                                  # bundled model, first test window
+#   bash run_explain.sh --timesteps                      # classify from every prefix
 #   bash run_explain.sh --class SITTING --head 1
 #   bash run_explain.sh --ckpt runs/main/ckpt/<file>.pt --index 3
 #   bash run_explain.sh --allow-legacy-checkpoint        # only for old trusted checkpoints

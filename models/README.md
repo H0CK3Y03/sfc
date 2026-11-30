@@ -25,7 +25,11 @@ python src/train.py --model transformer --mask causal --anytime-loss \
 ## How to use it
 
 ```bash
-# regenerate the attention figures from this checkpoint
+# this is the default checkpoint of the walkthrough
+bash run_explain.sh --class SITTING
+bash run_explain.sh --timesteps        # decision over time
+
+# regenerate the attention figures from it
 python src/visualize.py --ckpt models/har_causal_transformer.pt --out results
 
 # or load it in Python
