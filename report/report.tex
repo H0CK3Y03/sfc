@@ -45,8 +45,8 @@ task that is recognising six physical activities from $128\times9$ inertial-sens
 Against a 1D CNN, a GRU and a logistic-regression baseline, the transformer nearly matches
 but does not beat local convolution ($0.900\pm0.020$ versus $0.915\pm0.011$ macro-F1)
 at roughly twenty times the training cost. A data-efficiency experiment explains the result:
-the CNN is saturated with 296 training windows while the transformer improves monotonically
-with data and is still behind. Nearly five times the CNN's parameters, one head instead of four,
+the CNN is saturated with 296 training windows while the transformer generally improves with
+data ($+5.7$ points from $5\,\%$ to $100\,\%$) and stays behind. Nearly five times the CNN's parameters, one head instead of four,
 removal of the positional encoding, and ReLU/post-LN variants all fall within seed noise,
 only depth and a multi-position training objective move the transformer.
 The one clear advantage is an exact curve of accuracy against the sensor-observation budget
@@ -233,27 +233,32 @@ roughly $20\times$ the training time, and twice the seed-to-seed spread.
 
 \begin{table}[t]
 \centering
-\caption{Data efficiency: test macro-F1 as a function of the fraction of the training
-windows (mean $\pm$ std over three seeds).}
+\caption{Data efficiency: mean test macro-F1 as a function of the fraction of the training
+windows. Standard deviations are 0.1--3.0 points over three seeds (the logistic regression is
+deterministic), the full mean $\pm$ std table is in the repository.}
 \label{tab:dataeff}
 \small
-\begin{tabular}{rrrr}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrrrr}
 \toprule
-fraction & windows & CNN & transformer (bidirectional)\\
+model & 5\,\% & 10\,\% & 25\,\% & 50\,\% & 100\,\%\\
 \midrule
-5\,\%   & 296  & $0.9013\pm0.0061$ & $0.8302\pm0.0201$\\
-10\,\%  & 591  & $0.9010\pm0.0184$ & $0.8360\pm0.0136$\\
-25\,\%  & 1478 & $0.9209\pm0.0014$ & $0.8485\pm0.0199$\\
-50\,\%  & 2957 & $0.9217\pm0.0136$ & $0.8740\pm0.0242$\\
-100\,\% & 5916 & $0.9152\pm0.0111$ & $0.8773\pm0.0128$\\
+1D CNN                     & 0.901 & 0.901 & 0.921 & 0.922 & \textbf{0.915}\\
+transformer causal+anytime & 0.843 & 0.860 & 0.886 & 0.879 & 0.900\\
+GRU                        & 0.795 & 0.869 & 0.861 & 0.884 & 0.891\\
+transformer bidirectional  & 0.830 & 0.836 & 0.849 & 0.874 & 0.877\\
+logistic regression        & 0.792 & 0.797 & 0.816 & 0.823 & 0.826\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:dataeff} separates two behaviours. The CNN is essentially flat: with 296
-windows it already reaches $0.901$, and more data does not help. The transformer improves
-monotonically, about one point per doubling of data ($+4.7$ points overall), but remains
-four to seven points behind across the whole range. Attention is therefore more
+Table~\ref{tab:dataeff} and Figure~\ref{fig:dataeff} compare all five models. The CNN is
+essentially flat: with 296 windows it already reaches $0.901$ and stays between $0.90$ and
+$0.92$. The causal transformer improves from $0.843$ to $0.900$ ($+5.7$ points) as the data
+grows, with one within-noise dip at $50\,\%$, the GRU is noisier still, and the
+bidirectional transformer and logistic regression rise more gently. The CNN's lead over the
+best transformer therefore shrinks from $5.8$ points at $5\,\%$ to $1.5$ points at
+$100\,\%$: attention is more data-hungry, but it does not catch up inside the data we have. Attention is therefore more
 data-hungry on this task. We do not extrapolate where the curves would cross, because we have
 no data beyond $100\,\%$.
 
@@ -305,8 +310,8 @@ supervision that keeps every prefix class-discriminative.
 \includegraphics[width=0.62\linewidth]{fig_data_efficiency.pdf}
 \caption{Test macro-F1 against the fraction of the training data used (subject-wise
 validation only, error bars are one sample standard deviation over three seeds). The CNN
-saturates with 296 windows, the transformer improves about one point per doubling and is
-still behind at $100\,\%$.}
+saturates with 296 windows, the best transformer gains $5.7$ points with data and is still
+$1.5$ points behind at $100\,\%$.}
 \label{fig:dataeff}
 \end{figure}
 
@@ -377,7 +382,7 @@ This is in line with reports that attention does not automatically beat simpler 
 time series~\cite{zeng}. The claim is deliberately narrow: one dataset, one sensor placement, one sampling rate,
 three seeds, models of 34--266 thousand parameters, no augmentation and no pre-training.
 Nothing here implies that transformers are worse than CNNs in general. A larger augmented dataset
-(the monotone trend suggests the transformer would improve) and a hybrid with a convolutional
+(the upward trend suggests the transformer would improve) and a hybrid with a convolutional
 stem feeding attention over patches are the natural continuations. The validation lens is
 also soft: validation macro-F1 exceeds test F1 by 6.8--8.3 points for the four neural models
 (5.2 for logistic regression, 0.5 for the majority baseline), because the four validation

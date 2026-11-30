@@ -287,15 +287,18 @@ The numbers live in `results/stats.json`; the table in `results/results.md` prin
 
 | fraction | windows | CNN | transformer |
 |---|---|---|---|
-| 5 % | 296 | 0.9013 ± 0.0061 | 0.8302 ± 0.0201 |
-| 10 % | 591 | 0.9010 ± 0.0184 | 0.8360 ± 0.0136 |
-| 25 % | 1478 | 0.9209 ± 0.0014 | 0.8485 ± 0.0199 |
-| 50 % | 2957 | 0.9217 ± 0.0136 | 0.8740 ± 0.0242 |
-| 100 % | 5916 | 0.9152 ± 0.0111 | 0.8773 ± 0.0128 |
+| model | 5 % | 10 % | 25 % | 50 % | 100 % |
+|---|---|---|---|---|---|
+| 1D CNN | 0.9013 ± 0.0061 | 0.9010 ± 0.0184 | 0.9209 ± 0.0014 | 0.9217 ± 0.0136 | 0.9152 ± 0.0111 |
+| transformer causal+anytime | 0.8432 ± 0.0135 | 0.8601 ± 0.0160 | 0.8863 ± 0.0091 | 0.8792 ± 0.0122 | 0.9001 ± 0.0204 |
+| GRU | 0.7954 ± 0.0305 | 0.8685 ± 0.0104 | 0.8612 ± 0.0278 | 0.8837 ± 0.0093 | 0.8908 ± 0.0139 |
+| transformer bidirectional | 0.8302 ± 0.0201 | 0.8360 ± 0.0136 | 0.8485 ± 0.0199 | 0.8740 ± 0.0242 | 0.8773 ± 0.0128 |
+| logistic regression | 0.7924 | 0.7971 | 0.8155 | 0.8228 | 0.8260 |
 
 * CNN: **flat** — saturated at 296 windows.
-* Transformer: **monotone**, ≈ +1 point per doubling, +4.7 points overall, still 4–7 points
-  behind at 100 %.
+* Causal transformer: 0.843 → 0.900 (+5.7 points), with a within-noise dip at 50 %; the CNN's
+  lead shrinks from 5.8 to 1.5 points. GRU noisy (0.795 → 0.891); bidirectional and logistic
+  regression rise more gently. Do not call it monotone, and do not extrapolate a crossing.
 * Safe claim: attention is more data-hungry here. Unsafe claim: "the curves would cross at
   N windows" — we have no data beyond 100 % of this dataset, so do not extrapolate.
 
@@ -446,8 +449,8 @@ next step; only the official test number should be quoted as "the result".
 > (0.900 ± 0.020 vs 0.915 ± 0.011 macro-F1) while costing about twenty times more training
 > time. Neither nearly five times the CNN's parameters, nor one head instead of four, nor depth changes
 > alter this picture. The data-efficiency experiment shows why: the CNN is already saturated
-> with 296 training windows, whereas the transformer improves monotonically with data and is
-> still behind at 100 %. The attention analysis supplies the mechanism — the bidirectional
+> with 296 training windows, whereas the transformer generally improves with data and is
+> still 1.5 points behind at 100 %. The attention analysis supplies the mechanism — the bidirectional
 > model's heads stayed almost uniform, so the model behaved as a per-timestep MLP with
 > average pooling, and removing positional encoding did not hurt it. The transformer does have
 > one concrete advantage: with a causal mask it yields an exact accuracy–latency curve
@@ -476,7 +479,7 @@ sampling rate, one validation split, 3 seeds, models of 34 k–266 k parameters,
 augmentation, no pre-training. Nothing here says "transformers are worse than CNNs" in
 general; it says that *for this task and this compute budget*, the simpler model wins on
 accuracy per unit of compute and per unit of data. The natural continuation is a larger,
-augmented dataset (where the monotone trend suggests the transformer would improve) and an
+augmented dataset (where the upward trend suggests the transformer would improve) and an
 architecture that combines convolutional patch embedding with attention over patches.
 
 ## Glossary (report appendix or footnote material)

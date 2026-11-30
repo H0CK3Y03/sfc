@@ -34,32 +34,8 @@ Four models are trained on identical data and compared:
 | **Logistic regression** | classical, on 45 hand-made features | the "no deep learning" reference |
 | *majority class* | trivial | sanity floor — if nothing beats it, the pipeline is broken |
 
-### Alignment with the SFC lectures
-
-Every component maps onto the course material; the full table is in
-[`docs/lecture-mapping.md`](docs/lecture-mapping.md). In short:
-
-* the mechanism, the Q/K/V projections, multi-head concatenation, the residual stream, the
-  parallel masked computation and `1/√d_k` all follow the `Transformer.pdf` slides;
-* the project uses the **encoder-only** variant, which the last slide explicitly recommends
-  for classification ("samotný enkodér je vhodný pro klasifikaci");
-* the CNN baseline follows `SFC-02.pdf` (convolution, stride/padding, ReLU, pooling, BN,
-  dropout); the GRU follows the same lecture's recurrent part;
-* training follows `SFC-01.pdf` (cross-entropy, mini-batches, Adam, epochs, dropout,
-  regularisation, early stopping);
-* the reporting follows the probability lecture (mean, variance, spread) with a paired
-  bootstrap interval and an exact sign-flip test.
-
-**Deliberate deviations, both measured rather than assumed:** the FFN defaults to **GELU**
-(used by BERT/GPT) instead of the lecture's **ReLU**, and the norm defaults to **pre-LN**
-instead of the original **post-LN**. Both lecture variants are implemented
-(`--activation relu`, `--norm post`) and run as ablations, so the choice is justified by data.
 
 ## 2. Installation
-
-Developed and tested on Ubuntu 24.04 (WSL2) with Python 3.12 and CPU-only PyTorch; the
-installer enforces Python 3.9+ and needs no administrator rights. It has **not yet been run
-inside the official SFC VM image** — see §10 for what to check first.
 
 ```bash
 bash install.sh          # creates .venv, installs CPU PyTorch, downloads data, runs tests
@@ -332,7 +308,7 @@ Rules that the whole pipeline follows (and that the report defends):
   `2*d_model`) **and** the dataset fingerprint recorded with the result; otherwise the run
   aborts with a list of the differing keys instead of silently mixing protocols. Aggregation
   refuses to average two different configurations, or two different known dataset
-  fingerprints, under one id. Caveat, stated plainly: 65 of the 68 records in `runs/main/`
+  fingerprints, under one id. Caveat, stated plainly: 65 of the 96 records in `runs/main/`
   predate fingerprinting (only the three re-run cosine seeds carry one), so their dataset
   cannot be verified retroactively. They come from the same download (see
   `data/raw/PROVENANCE.txt`), and the evaluator prints how many unverified records it is
@@ -381,24 +357,28 @@ local convolution, and it costs ~20× more compute.
 
 ### 8.2 Data efficiency
 
-| training windows | fraction | CNN macro-F1 | transformer macro-F1 |
-|---|---|---|---|
-| 296 | 5 % | 0.9013 ± 0.0061 | 0.8302 ± 0.0201 |
-| 591 | 10 % | 0.9010 ± 0.0184 | 0.8360 ± 0.0136 |
-| 1478 | 25 % | 0.9209 ± 0.0014 | 0.8485 ± 0.0199 |
-| 2957 | 50 % | 0.9217 ± 0.0136 | 0.8740 ± 0.0242 |
-| 5916 | 100 % | 0.9152 ± 0.0111 | 0.8773 ± 0.0128 |
+| model | 5 % (296) | 10 % (591) | 25 % (1478) | 50 % (2957) | 100 % (5916) |
+|---|---|---|---|---|---|
+| 1D CNN | 0.9013 ± 0.0061 | 0.9010 ± 0.0184 | 0.9209 ± 0.0014 | 0.9217 ± 0.0136 | **0.9152 ± 0.0111** |
+| transformer causal+anytime | 0.8432 ± 0.0135 | 0.8601 ± 0.0160 | 0.8863 ± 0.0091 | 0.8792 ± 0.0122 | 0.9001 ± 0.0204 |
+| GRU | 0.7954 ± 0.0305 | 0.8685 ± 0.0104 | 0.8612 ± 0.0278 | 0.8837 ± 0.0093 | 0.8908 ± 0.0139 |
+| transformer bidirectional | 0.8302 ± 0.0201 | 0.8360 ± 0.0136 | 0.8485 ± 0.0199 | 0.8740 ± 0.0242 | 0.8773 ± 0.0128 |
+| logistic regression | 0.7924 | 0.7971 | 0.8155 | 0.8228 | 0.8260 |
 
 Two different curves:
 
-* the **CNN is flat** — it reaches 90 % with 296 windows and never changes much. Its
+* the **CNN is flat** — it reaches 90 % with 296 windows and stays at 90–92 %. Its
   inductive bias (locality, weight sharing, translation equivariance) is already enough;
-* the **transformer improves monotonically**, roughly one point per doubling of data
-  (+4.7 points from 5 % to 100 %), but stays 4–7 points behind across the whole range.
+* the **causal transformer improves with data** (+5.7 points from 5 % to 100 %), with one
+  within-noise dip at 50 %; the GRU is noisier, and the bidirectional transformer and
+  logistic regression rise more gently. The CNN's lead over the best transformer shrinks
+  from **5.8 points at 5 % to 1.5 points at 100 %** — attention is more data-hungry, but it
+  does not catch up within the data available.
 
-We can say that attention is more data-hungry on this task, because the trend is monotone.
-We *cannot* say where the curves would cross: extrapolating past 100 % of a dataset we do not
-have would be speculation.
+We can say that attention is more data-hungry on this task, because both transformer variants
+trend upwards while the CNN is already saturated (the causal model has one within-noise dip at
+50 %, so "monotone" would be too strong). We *cannot* say where the curves would cross:
+extrapolating past 100 % of a dataset we do not have would be speculation.
 
 ### 8.3 Early classification (causal transformer, exact for every prefix)
 

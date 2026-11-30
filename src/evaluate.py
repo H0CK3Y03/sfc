@@ -438,45 +438,62 @@ def fig_main_comparison(table: list[dict], out_dir: Path) -> None:
     _save(fig, out_dir, "fig_main_comparison")
 
 
+def _sweep_label(run_id: str) -> str | None:
+    """Which of the five headline models this run belongs to, for the data-efficiency plot."""
+    base = run_id.split("~")[0]
+    if base.startswith("cnn_"):
+        return "1D CNN"
+    if base.startswith("transformer"):
+        if "anytime" in base:
+            return "Transformer causal+anytime"
+        if (base.startswith("transformer_none_pe-sin_h4_d2_dm64_")
+                and "act-" not in base and "ln-" not in base):
+            return "Transformer bidirectional"
+        return None
+    if base.startswith("gru_"):
+        return "GRU"
+    if base.startswith("logreg_"):
+        return "Logistic regression"
+    return None
+
+
 def fig_data_efficiency(table: list[dict], out_dir: Path) -> None:
-    """Macro-F1 vs fraction of the training data for the two models that have a full sweep.
+    """Macro-F1 vs fraction of the training data, for all five headline models.
 
-    Only CNN and the plain transformer have runs at every fraction; plotting the ablations
-    here produced a dozen one-point series and a meaningless legend.
+    One line per model family; each has runs at 5/10/25/50/100 %. The logistic regression is
+    deterministic, so its error bars are zero by construction.
     """
-    def is_sweep(r):
-        # Only the subject-split runs: the leaky window-split row from E3 has the same
-        # fraction and label, and would otherwise add a second, non-comparable point at
-        # 100 % to the transformer series.
-        if r["val_mode"] != "subject":
-            return False
-        if r["model"] == "cnn":
-            return True
-        base = r["run_id"].split("~")[0]
-        return (base.startswith("transformer_none_pe-sin_h4_d2_dm64_")
-                and "act-" not in base and "ln-" not in base)
-
-    rows = [r for r in table if is_sweep(r)]
+    rows = [(r, _sweep_label(r["run_id"])) for r in table if r["val_mode"] == "subject"]
+    rows = [(r, lab) for r, lab in rows if lab is not None]
     if not rows:
         return
     groups: dict[str, list[dict]] = defaultdict(list)
-    for r in rows:
-        groups[short_label(r["run_id"])].append(r)
+    for r, lab in rows:
+        groups[lab].append(r)
 
-    fig, ax = plt.subplots(figsize=(6.4, 4.0))
+    style = {
+        "1D CNN": ("#2b6cb0", "o", "-"),
+        "Transformer causal+anytime": ("#c05621", "s", "-"),
+        "GRU": ("#2f855a", "^", "-"),
+        "Transformer bidirectional": ("#805ad5", "D", "--"),
+        "Logistic regression": ("#718096", "x", ":"),
+    }
+    fig, ax = plt.subplots(figsize=(7.0, 4.4))
     for label, rs in sorted(groups.items()):
         rs = sorted(rs, key=lambda r: r["frac"])
+        color, marker, ls = style.get(label, ("black", "o", "-"))
         ax.errorbar([100 * r["frac"] for r in rs], [r["f1_mean"] for r in rs],
                     yerr=[r["f1_std"] for r in rs],
-                    marker="o", markersize=5, capsize=4, linewidth=1.6, label=label)
+                    marker=marker, markersize=5, capsize=3, linewidth=1.5,
+                    linestyle=ls, color=color, label=label)
     ax.set_xscale("log")
     ax.set_xticks([5, 10, 25, 50, 100])
     ax.set_xticklabels(["5 %", "10 %", "25 %", "50 %", "100 %"])
     ax.set_xlabel("fraction of the training windows used")
     ax.set_ylabel("test macro-F1")
-    ax.set_title("Data efficiency")
+    ax.set_title("Data efficiency, all five models")
     ax.grid(alpha=0.3)
-    ax.legend(loc="lower right")
+    ax.legend(loc="lower right", fontsize=8)
     _save(fig, out_dir, "fig_data_efficiency")
 
 

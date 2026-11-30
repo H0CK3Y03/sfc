@@ -90,9 +90,13 @@ banner "E2  data efficiency: accuracy vs fraction of the training set"
 # The 1.00 runs already exist from E1 and will be skipped.
 for f in $FRACS; do
   for s in $SEEDS3; do
-    run --model transformer --mask none --frac "$f" --seed "$s"
-    run --model cnn                       --frac "$f" --seed "$s"
+    run --model transformer --mask none          --frac "$f" --seed "$s"
+    run --model transformer --mask causal --anytime-loss --frac "$f" --seed "$s"
+    run --model cnn                              --frac "$f" --seed "$s"
+    run --model gru                              --frac "$f" --seed "$s"
   done
+  # logistic regression is deterministic: one run per fraction is enough
+  run --model logreg --frac "$f" --seed 0
 done
 
 # --------------------------------------------------------------------------------------
