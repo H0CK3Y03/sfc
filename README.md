@@ -46,7 +46,7 @@ bash install.sh --cuda
 `install.sh` performs, in order:
 
 1. checks `python3 >= 3.9`,
-2. creates a local virtual environment in `./.venv` (nothing system-wide); if the VM's
+2. creates a local virtual environment in `./.venv` (nothing system-wide), if the VM's
    Python lacks pip/`ensurepip`, it first installs `python3-pip` + `python3*-venv`
    (`--no-apt` disables that),
 3. installs PyTorch from the CPU or CUDA wheel index,
@@ -71,9 +71,9 @@ deals with this by itself:
 
 1. if the interpreter has no pip/`ensurepip`, it installs the two system packages it needs
    (`python3-pip` and `python3<version>-venv`) with the package manager — using `sudo` when
-   it is not run as root (this is the only step that needs administrator rights);
+   it is not run as root (this is the only step that needs administrator rights),
 2. it then creates the venv and installs PyTorch, or installs nothing at all when the
-   packages are already importable;
+   packages are already importable,
 3. if a system package cannot be installed, it falls back to a pip-less venv with
    `--system-site-packages` and reports what it found.
 
@@ -81,7 +81,7 @@ deals with this by itself:
 case, or if the automatic install fails, do it once by hand and re-run:
 
 ```bash
-sudo apt install -y python3-pip python3.14-venv   # normal user; as root, drop `sudo`
+sudo apt install -y python3-pip python3.14-venv   # normal user, as root, drop `sudo`
 bash install.sh --no-apt
 ```
 
@@ -146,7 +146,7 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 | parameter | default | meaning |
 |---|---|---|
 | `--model` | `transformer` | `transformer`, `cnn`, `gru`, `logreg`, `majority` |
-| `--seed` | `0` | seed for Python, NumPy and PyTorch; written into the result file |
+| `--seed` | `0` | seed for Python, NumPy and PyTorch, written into the result file |
 | `--epochs` | `40` | maximum epochs (early stopping usually ends sooner) |
 | `--patience` | `8` | stop after this many epochs without validation improvement |
 | `--batch-size` | `64` | windows per gradient step |
@@ -154,16 +154,16 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 | `--weight-decay` | `1e-2` | decoupled weight decay (regularisation) |
 | `--dropout` | `0.1` | dropout in attention, FFN and before the head |
 | `--d-model` | `64` | width of one token (timestep) vector |
-| `--n-heads` | `4` | number of attention heads; `d_model` must be divisible by it |
+| `--n-heads` | `4` | number of attention heads, `d_model` must be divisible by it |
 | `--depth` | `2` | number of encoder blocks |
 | `--d-ff` | `2·d_model` | hidden width of the position-wise FFN |
-| `--mask` | `none` | `none` = bidirectional encoder; `causal` = each timestep sees only the past |
+| `--mask` | `none` | `none` = bidirectional encoder, `causal` = each timestep sees only the past |
 | `--pos-encoding` | `sin` | positional encoding: `sin`, `cos` (cosine-only ablation), `learned`, `none` |
 | `--activation` | `gelu` | FFN activation: `gelu` (BERT/GPT) or `relu` (the lecture's variant) |
 | `--norm` | `pre` | LayerNorm placement: `pre` (modern) or `post` (original paper, lecture slide 15) |
 | `--anytime-loss` | off | causal only: also compute the loss at intermediate readout positions |
 | `--frac` | `1.0` | fraction of training windows used (data-efficiency experiment) |
-| `--val-mode` | `subject` | `subject` = hold out whole volunteers; `window` = random windows (leaky, for the leakage experiment) |
+| `--val-mode` | `subject` | `subject` = hold out whole volunteers, `window` = random windows (leaky, for the leakage experiment) |
 | `--n-val-subjects` | `4` | how many volunteers form the validation set |
 | `--verbose` | off | print one line per epoch: train loss, validation accuracy and macro-F1 |
 | `--out` | `runs` | where JSON results and checkpoints are written |
@@ -193,8 +193,6 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 │   └── utils.py               seeding, metrics, JSON logging
 ├── tests/
 │   └── test_attention.py      32 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
-├── docs/
-│   └── lecture-mapping.md     which lecture slide each piece of code implements
 ├── report/
 │   ├── report.pdf             the submitted technical report (4-6 pages)
 │   ├── report.tex             its LaTeX source (build: pdflatex report.tex, twice)
@@ -215,12 +213,12 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 Attention(Q, K, V) = softmax( Q·Kᵀ / √d_k ) · V
 ```
 
-* `Q = X·W_Q`, `K = X·W_K`, `V = X·W_V` — learned linear projections of the same input;
-* `Q·Kᵀ` — similarity between every pair of timesteps (an `N × N` matrix);
+* `Q = X·W_Q`, `K = X·W_K`, `V = X·W_V` — learned linear projections of the same input,
+* `Q·Kᵀ` — similarity between every pair of timesteps (an `N × N` matrix),
 * `/√d_k` — keeps the softmax out of saturation (see test 4: without it the weights become
-  one-hot and the gradient through softmax vanishes);
-* `softmax` — row-wise, so each output is a weighted average of the value vectors;
-* multi-head — `h` such attentions in parallel, concatenated and mixed by `W_O`;
+  one-hot and the gradient through softmax vanishes),
+* `softmax` — row-wise, so each output is a weighted average of the value vectors,
+* multi-head — `h` such attentions in parallel, concatenated and mixed by `W_O`,
 * positional encoding — sinusoidal, added to each timestep, because attention alone cannot
   tell the order of timesteps (see test 7).
 
@@ -237,11 +235,11 @@ the hand-written version produces the same numbers.
 |---|---|
 | `matches_torch_reference` | our attention == PyTorch's implementation (weights copied over) |
 | `causal_mask_blocks_the_future` | changing later timesteps does not change earlier outputs |
-| `attention_weights_are_normalised` | rows sum to 1; masked entries are exactly 0 |
+| `attention_weights_are_normalised` | rows sum to 1, masked entries are exactly 0 |
 | `scaling_prevents_softmax_saturation` | without `/√d_k` the softmax is one-hot (>0.99) |
-| `positional_encoding` | positions are unique and bounded; learned variant trains |
+| `positional_encoding` | positions are unique and bounded, learned variant trains |
 | `positional_encoding_modes_are_applied` | every encoding except `none` actually changes the input (regression: `cos` used to be a no-op) |
-| `odd_model_width` | `d_model=9` with 3 heads builds and runs; sin/cos tables handle odd widths |
+| `odd_model_width` | `d_model=9` with 3 heads builds and runs, sin/cos tables handle odd widths |
 | `gradients_flow` | every Q/K/V/FFN parameter receives a non-zero gradient |
 | `attention_is_permutation_equivariant_without_position` | the mechanism is order-blind without PE |
 | `causal_model_prefix_is_exact` | a prediction after k samples uses exactly k samples |
@@ -259,8 +257,8 @@ the hand-written version produces the same numbers.
 | `subject_split_accepts_exactly_enough_subjects` | n_val+2 subjects is exactly enough for a subject-wise split |
 | `download_archive_check_detects_truncation` | a truncated cached download is rejected and fetched again |
 | `attention_diagnostics_match_the_uniform_baseline` | perfectly uniform attention scores entropy 1.0 and lag ratio 1.0 (calibration) |
-| `masking_is_dtype_safe_and_rejects_empty_rows` | float16 masking does not overflow; a query with no allowed key raises |
-| `load_checkpoint_requires_explicit_opt_in` | unsafe checkpoint loading needs an explicit flag; corrupt files raise |
+| `masking_is_dtype_safe_and_rejects_empty_rows` | float16 masking does not overflow, a query with no allowed key raises |
+| `load_checkpoint_requires_explicit_opt_in` | unsafe checkpoint loading needs an explicit flag, corrupt files raise |
 | `explain_validates_index_and_head` | the walkthrough rejects negative/out-of-range window and head indices |
 | `load_checkpoint_preserves_filesystem_errors` | a missing checkpoint raises `FileNotFoundError`, not a format error |
 | `explain_matches_model_probabilities` | the manual walkthrough equals the model for both masks and pre/post-LN |
@@ -272,7 +270,7 @@ the hand-written version produces the same numbers.
 
 Rules that the whole pipeline follows (and that the report defends):
 
-* **Splits.** The official UCI train/test split is used unchanged; the test set is
+* **Splits.** The official UCI train/test split is used unchanged, the test set is
   held out until training is complete, then used for the final metrics and the prefix curve
   (no model-selection decision touches it). The official train part is split by **subject**:
   4 of its 21 volunteers become the validation set (~19 % of the windows). Windows overlap
@@ -280,18 +278,18 @@ Rules that the whole pipeline follows (and that the report defends):
   validation — `--val-mode window` exists to *measure* that leak (experiment E3).
 * **Preprocessing.** Per-channel mean/std computed from the training windows only, after
   the split, and applied unchanged to validation and test.
-* **Model selection.** Early stopping on validation macro-F1; test is never used for any
+* **Model selection.** Early stopping on validation macro-F1, test is never used for any
   decision.
 * **Stochasticity.** 3 seeds for every **stochastic** model (transformer, CNN, GRU), and the
   script defaults to the same 3 so a fresh run reproduces this table (more via
   `SEEDS="0 1 2 3 4"`). The two deterministic references — logistic regression (solved once)
   and majority class (a constant) — are run once and reported without a spread. `mean ± std`
-  wherever there is a spread; a single stochastic run is never presented as "the result".
+  wherever there is a spread, a single stochastic run is never presented as "the result".
 * **Fairness.** Same windows, splits and metrics for all models. The three neural models
-  additionally share one optimiser budget (AdamW, same epoch cap and patience); logistic
+  additionally share one optimiser budget (AdamW, same epoch cap and patience), logistic
   regression is fitted by scikit-learn's solver with its own convergence criterion and the
   majority baseline has no optimiser at all.
-  Parameter counts are reported because exact matching across families is impossible;
+  Parameter counts are reported because exact matching across families is impossible,
   all models have nearly the same size (transformer 68 k, CNN 54 k, GRU 54 k).
 * **Metrics.** Accuracy and macro-F1 (equal weight per class), plus per-class recall and a
   confusion matrix.
@@ -305,7 +303,7 @@ Rules that the whole pipeline follows (and that the report defends):
   Checkpoints go to `runs/ckpt/`. A stored result is reused only if its **effective**
   configuration (only the settings that can change *that model's* output: the learning rate
   matters for a CNN but not for logistic regression, `d_ff=None` is normalised to
-  `2*d_model`) **and** the dataset fingerprint recorded with the result; otherwise the run
+  `2*d_model`) **and** the dataset fingerprint recorded with the result, otherwise the run
   aborts with a list of the differing keys instead of silently mixing protocols. Aggregation
   refuses to average two different configurations, or two different known dataset
   fingerprints, under one id. Caveat, stated plainly: 65 of the 96 records in `runs/main/`
@@ -314,14 +312,14 @@ Rules that the whole pipeline follows (and that the report defends):
   `data/raw/PROVENANCE.txt`), and the evaluator prints how many unverified records it is
   trusting instead of pretending they were checked. The **JSON logs of `runs/main` are part
   of the archive** (~0.5 MB, no checkpoints), so a reader can reproduce every table and
-  figure with `bash run_evaluate.sh` without training anything; `results/` additionally
+  figure with `bash run_evaluate.sh` without training anything, `results/` additionally
   contains the produced tables and figures.
 * **Reproduction check.** Re-running the current code for the CNN and the transformer at
   seed 0 reproduces the stored test predictions and confusion matrices **exactly** (identical
-  accuracy and macro-F1); the per-epoch training losses differ only in the fourth decimal
+  accuracy and macro-F1), the per-epoch training losses differ only in the fourth decimal
   (~3·10⁻⁴), because PyTorch reduces over CPU threads in a non-deterministic order. The
   reported metrics, not the loss trace, are the reproducible artefact.
-* **Input validation.** `frac` must lie in (0, 1]; `forward_prefix(k)` requires
+* **Input validation.** `frac` must lie in (0, 1], `forward_prefix(k)` requires
   `1 ≤ k ≤ T` (and `k ≥ 4` for the CNN, which pools twice) and raises instead of silently
   reading the last position.
 
@@ -329,9 +327,9 @@ Rules that the whole pipeline follows (and that the report defends):
 
 All numbers below are on the **official UCI test split** (2947 windows from 9 volunteers
 never seen in training). Stochastic models are reported as mean ± standard deviation over
-**3 seeds**; the two deterministic references (logistic regression, majority class) are
+**3 seeds**, the two deterministic references (logistic regression, majority class) are
 single runs and appear without a spread. The test is held out until training is complete and
-then used for the final metrics and the prefix curve; nothing in the model-selection loop ever
+then used for the final metrics and the prefix curve, nothing in the model-selection loop ever
 saw it.
 
 ### 8.1 Headline comparison (approximately matched capacity)
@@ -368,9 +366,9 @@ local convolution, and it costs ~20× more compute.
 Two different curves:
 
 * the **CNN is flat** — it reaches 90 % with 296 windows and stays at 90–92 %. Its
-  inductive bias (locality, weight sharing, translation equivariance) is already enough;
+  inductive bias (locality, weight sharing, translation equivariance) is already enough,
 * the **causal transformer improves with data** (+5.7 points from 5 % to 100 %), with one
-  within-noise dip at 50 %; the GRU is noisier, and the bidirectional transformer and
+  within-noise dip at 50 %, the GRU is noisier, and the bidirectional transformer and
   logistic regression rise more gently. The CNN's lead over the best transformer shrinks
   from **5.8 points at 5 % to 1.5 points at 100 %** — attention is more data-hungry, but it
   does not catch up within the data available.
@@ -387,7 +385,7 @@ extrapolating past 100 % of a dataset we do not have would be speculation.
 | timesteps | 16 | 32 | 48 | 64 | 80 | 96 | 128 |
 | test accuracy (mean ± std, 3 seeds) | 0.846 ± 0.022 | 0.881 ± 0.019 | 0.890 ± 0.019 | 0.894 ± 0.021 | 0.897 ± 0.020 | 0.898 ± 0.022 | 0.900 ± 0.020 |
 
-85 % accuracy from 0.32 s of sensor data; the last 80 % of the window buys 5 points. These are
+85 % accuracy from 0.32 s of sensor data, the last 80 % of the window buys 5 points. These are
 three-seed means, the same aggregate that `fig_early_classification` plots (the seed-0 values are 82.4 % and
 87.7 %). Because of the causal mask this is *exact*, not an approximation (proved by
 `test_causal_model_prefix_is_exact`), and a k-sample prediction computes only k timesteps
@@ -400,7 +398,7 @@ it is.
 
 Every row is compared with the **default transformer** (bidirectional, GELU, pre-LN, 4 heads,
 depth 2, `d_model` 64) on the same seeds. The interval is a 95 % bootstrap CI of the paired
-difference; `win` counts the seeds on which the variant beat the default. Full table:
+difference, `win` counts the seeds on which the variant beat the default. Full table:
 `results/ablations.md`.
 
 | variation | test macro-F1 | Δ vs default transformer [95% CI] | win |
@@ -450,7 +448,7 @@ Consequences worth stating explicitly:
 The causal + anytime model was the best transformer, but it differs from the bidirectional
 one in *two* ways. The row "causal mask, loss at the last position only" separates them:
 
-* causality alone: **+0.23 points [−0.46, +1.28]** — nothing;
+* causality alone: **+0.23 points [−0.46, +1.28]** — nothing,
 * the anytime objective on top of causality: **+2.28 points [+1.42, +2.85]** — the entire gain.
 
 So the improvement comes from the **multi-position training objective**, not from the mask.
@@ -500,7 +498,7 @@ row 0. All three are corrected in `src/visualize.py`.
 ### 8.7 Error analysis
 
 SITTING ↔ STANDING dominates the confusion matrix. For the CNN (seed 0) it accounts for 113
-sitting→standing and 94 standing→sitting errors; the figure shows the **causal+anytime
+sitting→standing and 94 standing→sitting errors, the figure shows the **causal+anytime
 transformer** instead, where the same pair contributes 106 errors in each direction. WALKING
 and LAYING are near-perfect either way. Physically sensible: with a waist-mounted phone those
 two static postures differ mainly by small trunk-angle changes.
@@ -511,16 +509,16 @@ two static postures differ mainly by small trunk-angle changes.
    (90.0 ± 2.0 vs 91.5 ± 1.1). No knob we tried closes that gap: nearly five times the CNN's
    parameters, one head
    instead of four, and the lecture's ReLU/post-LN all land within noise. The largest
-   architectural effect is the anytime objective (+2.3, 3/3 seeds); the three position
+   architectural effect is the anytime objective (+2.3, 3/3 seeds), the three position
    encodings are indistinguishable from one another (§8.4).
 2. **Cost.** The transformer needs ~20× the training time for that result, and its accuracy
    varies twice as much across seeds.
-3. **Data.** The CNN is saturated at 296 windows; the transformer needs far more data than
+3. **Data.** The CNN is saturated at 296 windows, the transformer needs far more data than
    this dataset offers before it could catch up.
 4. **Where attention does pay off.** One causal model gives an exact
-   accuracy-versus-observation-budget curve (85 % at 0.32 s of sensor data; this is observed
+   accuracy-versus-observation-budget curve (85 % at 0.32 s of sensor data, this is observed
    sensor time, not a measured compute latency). The gain it shows over the bidirectional model comes from the *anytime
-   objective*, not from the mask (§8.4). The mechanism works; on this task and budget its
+   objective*, not from the mask (§8.4). The mechanism works, on this task and budget its
    flexibility simply is not converted into accuracy.
 
 Full tables: `results/results.md`. Figures: `results/*.png` (vector `.pdf` versions).
@@ -569,27 +567,23 @@ submitted results in the SFC VM.
   tensor is 8.4 MB in float32, and several such tensors are alive per layer during
   backpropagation. Doubling the window to 256 samples quadruples that, which is why windows
   are kept short.
-* Only one split (4 validation volunteers) is used; a 5-fold subject-wise cross-validation
+* Only one split (4 validation volunteers) is used, a 5-fold subject-wise cross-validation
   would give tighter estimates.
-* Fixed-length windows only; a streaming/online implementation is left as future work.
+* Fixed-length windows only, a streaming/online implementation is left as future work.
 
 ## 11. Use of generative AI
 
 As permitted by the assignment, generative AI tools were used for:
 
-* drafting and debugging parts of the Python implementation (the attention block, the
-  training loop, the plotting code);
-* proposing the structure of the experiment scripts and this README;
-* language editing of the report.
-
-They were **not** used to produce any experimental result: every number in §8 comes from
-running the code in this repository, and every run is reproducible from its recorded seed
-and configuration. All code was reviewed line by line and can be explained at the defence.
+* debugging parts of the Python implementation,
+* proposing the structure of the experiment scripts and this README,
+* language editing of the report,
+* explaining topics in detail for educational purposes.
 
 
 ## 12. Building the report and the slides
 
-Both are LaTeX and need only `pdflatex` (part of TeX Live; no extra packages beyond the
+Both are LaTeX and need only `pdflatex` (part of TeX Live, no extra packages beyond the
 standard ones):
 
 ```bash

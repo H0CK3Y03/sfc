@@ -16,7 +16,7 @@ The three neural models share one interface:
     count_params()           -> int                        trainable parameters
 
 The two classical baselines are not torch modules and expose
-`predict(x, k=None) -> labels` and `count_params()` instead; `train.py` branches on the model
+`predict(x, k=None) -> labels` and `count_params()` instead, `train.py` branches on the model
 name for those. Either way, the k-prefix path is what makes the early-classification
 experiment possible: instead of using all 128 timesteps, ask the model after 16, 32, 48 ...
 samples.
@@ -168,7 +168,7 @@ class TransformerClassifier(nn.Module):
         if not isinstance(k, int) or isinstance(k, bool):
             raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
         if not (1 <= k <= x.size(1)):
-            # k = 0 would slice an empty tensor; fail loudly rather than deep inside the GRU.
+            # k = 0 would slice an empty tensor, fail loudly rather than deep inside the GRU.
             raise ValueError(
                 f"prefix length k must be in [1, {x.size(1)}], got {k}"
             )
@@ -203,7 +203,7 @@ class CNN1D(nn.Module):
         few parameters and is translation-invariant: a spike is detected wherever it is.
       * Stacking layers grows the receptive field: 5 -> 5+4 ... so deeper layers see
         longer motifs, even though no single layer sees the whole window.
-      * Batch normalisation (BN) re-centres activations per mini-batch; it makes
+      * Batch normalisation (BN) re-centres activations per mini-batch, it makes
         training more stable and slightly regularises.
       * AdaptiveAvgPool1d(1) averages each feature map over time, so the head is
         independent of the window length -- which is what lets it accept shorter prefixes.
@@ -245,7 +245,7 @@ class CNN1D(nn.Module):
     MIN_PREFIX = 4
 
     def forward_prefix(self, x: torch.Tensor, k: int) -> torch.Tensor:
-        # A CNN simply gets a shorter input; nothing else changes. Note that the model was
+        # A CNN simply gets a shorter input, nothing else changes. Note that the model was
         # trained on 128-sample windows, so short prefixes are a mild distribution shift.
         if not isinstance(k, int) or isinstance(k, bool):
             raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
@@ -298,7 +298,7 @@ class GRUClassifier(nn.Module):
         if not isinstance(k, int) or isinstance(k, bool):
             raise TypeError(f"prefix length k must be an int, got {type(k).__name__}")
         if not (1 <= k <= x.size(1)):
-            # k = 0 would slice an empty tensor; fail loudly rather than deep inside the GRU.
+            # k = 0 would slice an empty tensor, fail loudly rather than deep inside the GRU.
             raise ValueError(
                 f"prefix length k must be in [1, {x.size(1)}], got {k}"
             )
@@ -348,7 +348,6 @@ class SummaryLogReg:
 
     Implemented with sklearn rather than by hand on purpose: this baseline is not the
     contribution of the project, and using a well-tested implementation removes doubt.
-    (The assignment allows libraries; what must be ours is the attention mechanism.)
     """
 
     name = "logreg"

@@ -40,7 +40,7 @@ else
   RES=${RES:-results}
   # 3 seeds by default: that is what the shipped results and the report use, so a fresh
   # run reproduces them rather than silently producing a different (5-seed) table.
-  # NOTE: the headline comparison (E1) uses SEEDS; every other multi-seed group uses SEEDS3.
+  # NOTE: the headline comparison (E1) uses SEEDS, every other multi-seed group uses SEEDS3.
   # To extend ALL groups to five seeds you must set BOTH:
   #   SEEDS="0 1 2 3 4" SEEDS3="0 1 2 3 4" bash run_experiment.sh
   SEEDS="${SEEDS:-0 1 2}"
@@ -61,7 +61,7 @@ if [ "${PLAN:-0}" = "1" ]; then
 fi
 
 run() {
-  # one line per run; train.py skips it if the JSON already exists
+  # one line per run, train.py skips it if the JSON already exists
   "$PY" src/train.py --out "$OUT" --epochs "$EPOCHS" $DEV "$@"
 }
 
@@ -143,7 +143,7 @@ done
 banner "E6  capacity (optional, slow): does a wider transformer close the gap?"
 # 4x more parameters and 2-3x more training time. Included because a reviewer will ask
 # whether the gap in E1 is a capacity artefact. Expect it to help, but to cost far more
-# compute than the CNN; that trade-off is itself a result.
+# compute than the CNN, that trade-off is itself a result.
 # E6 is the slowest group (60 epochs on a 4x wider model) and has no role in a plumbing test,
 # so quick mode skips it instead of honouring its hard-coded 60 epochs.
 if [ "${QUICK:-0}" != "1" ]; then

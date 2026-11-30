@@ -5,10 +5,10 @@ This file implements the *analysis* half of the experiment. The rules it follows
 ones that earn the "experimental evaluation" points:
 
   * never report a single best run: aggregate over seeds and show mean +- standard
-    deviation;
+    deviation,
   * compare like with like: only variants with the same training fraction are put in the
-    same comparison figure;
-  * show the spread, not just the centre: error bars everywhere;
+    same comparison figure,
+  * show the spread, not just the centre: error bars everywhere,
   * produce a machine-readable CSV next to the plots so numbers can be re-checked.
 
 Usage:
@@ -27,7 +27,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")                     # no display needed; write files instead
+matplotlib.use("Agg")                     # no display needed, write files instead
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -48,7 +48,7 @@ def discover(runs_dir: str | Path, exclude_smoke: bool = True
     is fatal (--strict) or just a warning.
 
     The throw-away runs from run_demo.sh / manual smoke tests live in a directory named
-    "smoke" or "demo"; they are excluded by default so they cannot pollute the tables.
+    "smoke" or "demo", they are excluded by default so they cannot pollute the tables.
     Pointing --runs directly at such a directory disables the exclusion.
     """
     rows: list[dict] = []
@@ -73,7 +73,7 @@ def aggregate(rows: list[dict]) -> list[dict]:
     """Group runs by run_id (= one experimental variant) and compute mean/std over seeds."""
     # The run id is a readable file name and deliberately omits several settings, so two
     # different configurations can share it. Group by the full configuration signature as
-    # well; if an id is ambiguous, split it into suffixed rows and say so, instead of
+    # well, if an id is ambiguous, split it into suffixed rows and say so, instead of
     # averaging two protocols together.
     sigs_by_id: dict[str, set[str]] = defaultdict(set)
     for r in rows:
@@ -89,12 +89,12 @@ def aggregate(rows: list[dict]) -> list[dict]:
             rid = f"{rid}~{suffix}"
             if rid not in warned:
                 print(f"[evaluate] WARNING: run id {r['run_id']!r} appears with different "
-                      f"configurations; splitting them into '{rid}'", file=sys.stderr)
+                      f"configurations, splitting them into '{rid}'", file=sys.stderr)
                 warned.add(rid)
         groups[rid].append(r)
 
     # Dataset identity: never average runs produced from different dataset contents. Two
-    # distinct known fingerprints under one id are split into separate rows and reported;
+    # distinct known fingerprints under one id are split into separate rows and reported,
     # runs that predate fingerprinting are kept with their group (their data cannot be
     # verified) but the count is reported once, so a mixed table is never silent.
     known = {rid: {r.get("data_fingerprint") for r in rs if r.get("data_fingerprint")}
@@ -106,7 +106,7 @@ def aggregate(rows: list[dict]) -> list[dict]:
                 split[rid] = rs
                 continue
             print(f"[evaluate] WARNING: run id {rid!r} appears with "
-                  f"{len(known[rid])} different dataset fingerprints; splitting by dataset",
+                  f"{len(known[rid])} different dataset fingerprints, splitting by dataset",
                   file=sys.stderr)
             by_fp: dict[str, list[dict]] = defaultdict(list)
             for r in rs:
@@ -118,7 +118,7 @@ def aggregate(rows: list[dict]) -> list[dict]:
     unverified = sum(1 for rs in groups.values() for r in rs
                      if not r.get("data_fingerprint"))
     if unverified:
-        print(f"[evaluate] note: {unverified} stored run(s) predate dataset fingerprinting; "
+        print(f"[evaluate] note: {unverified} stored run(s) predate dataset fingerprinting, "
               f"their dataset is assumed unchanged", file=sys.stderr)
 
     table = []
@@ -265,7 +265,7 @@ def write_tables(table: list[dict], out_dir: Path) -> None:
         )
     lines.append("")
     lines.append("*Δ vs CNN = paired difference in test macro-F1 against the CNN trained on "
-                 "the same data fraction; the interval is a 95 % bootstrap CI over seeds.*")
+                 "the same data fraction, the interval is a 95 % bootstrap CI over seeds.*")
     lines.append("*win = number of seeds on which the transformer beat the CNN.*")
     (out_dir / "results.md").write_text("\n".join(lines) + "\n")
 
@@ -339,8 +339,8 @@ def write_ablation_table(table: list[dict], out_dir: Path) -> None:
 # Figures
 #
 # READABILITY RULES, learned the hard way: (1) at most four series per plot -- a figure with
-# twelve overlapping curves communicates nothing; (2) font sizes that survive being shrunk to
-# 60 % of the text width in a two-column report; (3) short, human labels instead of run ids;
+# twelve overlapping curves communicates nothing, (2) font sizes that survive being shrunk to
+# 60 % of the text width in a two-column report, (3) short, human labels instead of run ids,
 # (4) value labels on bars so the reader does not have to guess from the axis.
 # --------------------------------------------------------------------------------------
 import matplotlib as _mpl
@@ -428,7 +428,7 @@ def fig_main_comparison(table: list[dict], out_dir: Path) -> None:
                    error_kw={"elinewidth": 1.2})
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels(labels)
-    ax.set_xlabel("test macro-F1 (mean ± std over 3 seeds; deterministic baselines: single run)")
+    ax.set_xlabel("test macro-F1 (mean ± std over 3 seeds, deterministic baselines: single run)")
     ax.set_title("Headline comparison, full training set")
     ax.set_xlim(min(means) - 0.12, 1.0)
     ax.grid(axis="x", alpha=0.3)
@@ -460,7 +460,7 @@ def _sweep_label(run_id: str) -> str | None:
 def fig_data_efficiency(table: list[dict], out_dir: Path) -> None:
     """Macro-F1 vs fraction of the training data, for all five headline models.
 
-    One line per model family; each has runs at 5/10/25/50/100 %. The logistic regression is
+    One line per model family, each has runs at 5/10/25/50/100 %. The logistic regression is
     deterministic, so its error bars are zero by construction.
     """
     rows = [(r, _sweep_label(r["run_id"])) for r in table if r["val_mode"] == "subject"]
@@ -579,7 +579,7 @@ def fig_confusion(table: list[dict], out_dir: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", default="runs/main",
-                    help="directory of run logs (default: runs/main; demo/quick/smoke/tune "
+                    help="directory of run logs (default: runs/main, demo/quick/smoke/tune "
                          "directories are never included implicitly)")
     ap.add_argument("--out", default="results")
     ap.add_argument("--min-seeds", type=int, default=1,
@@ -594,7 +594,7 @@ def main() -> int:
     for path, err in errors:
         print(f"[evaluate] WARNING: skipped {path}: {err}", file=sys.stderr)
     if errors and args.strict:
-        print(f"[evaluate] {len(errors)} unreadable result file(s); aborting because "
+        print(f"[evaluate] {len(errors)} unreadable result file(s), aborting because "
               f"--strict was given", file=sys.stderr)
         return 4
     if not rows:

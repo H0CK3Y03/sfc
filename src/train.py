@@ -5,7 +5,7 @@ Every run produces exactly two artefacts:
     runs/<run_id>__seed<seed>.json   full configuration + history + test metrics
     runs/ckpt/<run_id>__seed<seed>.pt  model weights (torch models only)
 
-Design decisions that exist for experimental fairness (and are worth defending orally):
+Design decisions that exist for experimental fairness:
 
   * Standardisation statistics are computed from the TRAINING portion only, after the
     split -- never from validation or test data.
@@ -70,7 +70,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--mask", default="none", choices=["none", "causal"])
     p.add_argument("--pos-encoding", default="sin", choices=["sin", "cos", "learned", "none"])
     p.add_argument("--activation", default="gelu", choices=["gelu", "relu"],
-                   help="FFN activation; the SFC lecture shows ReLU, BERT/GPT use GELU")
+                   help="FFN activation, the SFC lecture shows ReLU, BERT/GPT use GELU")
     p.add_argument("--norm", default="pre", choices=["pre", "post"],
                    help="LayerNorm placement: 'pre' (modern) or 'post' (original paper)")
     p.add_argument("--anytime-loss", action="store_true",
@@ -199,7 +199,7 @@ def train_torch(model, train_loader, val_loader, cfg: dict, device,
     single-label classification.
 
     Optimiser: AdamW = Adam with *decoupled* weight decay. Adam adapts the step size per
-    parameter from running estimates of the gradient's first and second moments; the
+    parameter from running estimates of the gradient's first and second moments, the
     weight-decay term gently shrinks weights and reduces overfitting.
     """
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"],

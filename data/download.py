@@ -1,10 +1,6 @@
 """
 download.py -- fetch and unpack the UCI HAR dataset, reproducibly.
 
-The assignment requires that extra data be downloaded automatically by an install script
-rather than shipped inside the archive ("Je-li pro projekt nutný větší externí soubor ...
-připravte jeho automatické stažení a uveďte zdroj v dokumentaci").
-
 Source:
     Anguita, D., Ghio, A., Oneto, L., Parra, X., Reyes-Ortiz, J. L. (2013).
     A Public Domain Dataset for Human Activity Recognition Using Smartphones.
@@ -81,7 +77,7 @@ def _archive_ok(path: Path) -> bool:
 
     An interrupted download leaves a truncated archive. Without this check the file would
     be reused on the next run (because it exists) and every extraction would fail with a
-    cryptic BadZipFile; instead we detect it and fetch again.
+    cryptic BadZipFile, instead we detect it and fetch again.
     """
     try:
         with zipfile.ZipFile(path) as zf:
@@ -155,7 +151,7 @@ def main() -> int:
         outer.parent.mkdir(parents=True, exist_ok=True)
 
         if outer.exists() and not _archive_ok(outer):
-            print("[download] cached archive is unreadable (interrupted download?); "
+            print("[download] cached archive is unreadable (interrupted download?), "
                   "fetching it again")
             outer.unlink()
         if not outer.exists():

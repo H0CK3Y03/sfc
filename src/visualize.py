@@ -1,7 +1,7 @@
 """
 visualize.py -- what did the transformer actually look at?
 
-Attention is the rare mechanism whose internal decision can be read off directly: for
+Attention is the mechanism whose internal decision can be read off directly: for
 every pair of timesteps (i, j) there is a number saying how much position i used position
 j. This file produces the two figures that make that visible:
 
@@ -95,7 +95,7 @@ def fig_attention_maps(model, x_te: np.ndarray, y_te: np.ndarray, cfg: dict,
     with torch.no_grad():
         _, attn_maps = model.forward_with_attention(xb)
 
-    # attn_maps[layer] has shape (B, H, T, T); we plot the first layer
+    # attn_maps[layer] has shape (B, H, T, T), we plot the first layer
     attn = attn_maps[0].cpu().numpy()          # (B, H, T, T)
     n_heads = attn.shape[1]
     n_rows = len(picks)
@@ -145,7 +145,7 @@ def attention_diagnostics(model, x_test: np.ndarray, batch: int = 256) -> dict:
     * LAG BASELINE. "Mean weight at lag L" is averaged over the queries that can see lag L.
       For a causal mask that average *declines with L even for perfectly uniform attention*,
       because early queries have fewer keys. The profile is therefore reported as a ratio to
-      the exact uniform baseline; only the ratio can show learned structure.
+      the exact uniform baseline, only the ratio can show learned structure.
     * ENTROPY. A causal query at position i sees i+1 keys, so its maximum entropy is
       log(i+1), not log(T). Normalising by log(T) makes uniform attention score ~0.8 and
       look "selective". Each row is normalised by its own maximum, so uniform = 1.0.
@@ -248,7 +248,7 @@ def print_diagnostics(diag: dict) -> None:
         print(f"{h['head']:>4} {h['self_weight']:7.3f} "
               f"{h['self_weight'] / h['self_weight_uniform']:9.2f} "
               f"{h['norm_entropy']:8.3f} {r:>18}")
-    print("  entropy 1.0 = uniform over the keys that row can see; "
+    print("  entropy 1.0 = uniform over the keys that row can see, "
           "ratio 1.0 = same weight as uniform attention")
 
 
@@ -323,7 +323,7 @@ def main() -> int:
     if "mean" in ckpt:
         print("[visualize] inputs standardised with the checkpoint's own mean/std")
     else:
-        print("[visualize] checkpoint has no stored statistics; reproduced its data fraction")
+        print("[visualize] checkpoint has no stored statistics, reproduced its data fraction")
     return 0
 
 

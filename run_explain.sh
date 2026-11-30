@@ -26,7 +26,7 @@ if ! "$PY" -c "import torch, matplotlib" 2>/dev/null; then
   exit 1
 fi
 
-# The default checkpoint is shipped with the archive; explain.py reports a clear error if it
+# The default checkpoint is shipped with the archive, explain.py reports a clear error if it
 # is missing, but a hint here is friendlier when someone deleted it.
 default_ckpt=models/har_causal_transformer.pt
 has_ckpt_arg=0

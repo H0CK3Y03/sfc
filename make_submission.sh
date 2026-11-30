@@ -46,7 +46,7 @@ NAME="${VARIANT}-${LOGIN}.zip"
 # Required deliverables. Fail BEFORE creating anything: an archive without the report is
 # not a submission, and silently shipping one is worse than refusing.
 REQUIRED_FILES=(
-  README.md CHECKLIST.md requirements.txt .gitattributes
+  README.md requirements.txt .gitattributes
   install.sh run_demo.sh run_evaluate.sh run_explain.sh run_experiment.sh make_submission.sh
   report/report.pdf report/report.tex slides/slides.pdf slides/slides.tex
   data/download.py
@@ -54,7 +54,6 @@ REQUIRED_FILES=(
   src/train.py src/utils.py src/visualize.py
   tests/test_attention.py
   models/README.md models/har_causal_transformer.pt
-  docs/lecture-mapping.md
 )
 missing=0
 for f in "${REQUIRED_FILES[@]}"; do

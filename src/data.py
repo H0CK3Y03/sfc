@@ -111,7 +111,7 @@ def fit_standardizer(x_train: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
     x_train: (N, T, C) -> mean (C,), std (C,)
     We average over both windows and timesteps, because a channel's scale should be the
-    same at every timestep; only 9 numbers come out.
+    same at every timestep, only 9 numbers come out.
     """
     mean = x_train.mean(axis=(0, 1))                       # (C,)
     std = x_train.std(axis=(0, 1))                         # (C,)
@@ -130,12 +130,6 @@ def standardize(x: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------------------
 def load_test(data_dir: str | Path, mean: np.ndarray, std: np.ndarray):
     """Load the official test split and standardise it with the GIVEN statistics.
-
-    WHY THIS EXISTS: a checkpoint trained on 20 % of the data was standardised with the
-    statistics of that 20 % subset. Evaluating it with statistics recomputed from the full
-    training split (or with a different fraction) would shift every input, and the resulting
-    accuracy, attention maps and explanations would describe a model that was never trained.
-    Every checkpoint stores the mean/std it was trained with; pass them in here.
     """
     raw = load_raw(data_dir)
     x_te, y_te, s_te = raw["test"]
@@ -161,7 +155,7 @@ def split_train_val(
         which is what a real deployment needs.
         The held-out subjects are spread evenly across the sorted subject ids (not simply
         "the last four"), because neighbouring ids in this dataset belong to similar
-        volunteers (mostly young men); a clustered validation set would make early
+        volunteers (mostly young men), a clustered validation set would make early
         stopping pick weights that suit that group. The choice is deterministic, so every
         run and every model uses exactly the same split.
 

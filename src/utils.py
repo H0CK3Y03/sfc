@@ -4,8 +4,8 @@ utils.py -- small shared helpers: seeding, metrics, logging.
 Kept boring on purpose. Reproducibility is worth 6 of the 30 points, and most of it comes
 from three habits that this file enforces:
 
-  1. every random number generator is seeded from ONE number written into the results;
-  2. every run writes a JSON file containing its full configuration;
+  1. every random number generator is seeded from ONE number written into the results,
+  2. every run writes a JSON file containing its full configuration,
   3. metrics are computed by ONE function for every model, so comparisons are apples to
      apples.
 """
@@ -70,7 +70,7 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
                      early stopping and for ranking models.
       per-class recall  "of all real SITTING windows, how many were found?" -- tells you
                      WHERE a model fails, which a single number cannot.
-      confusion matrix  the full picture; one figure for the report.
+      confusion matrix  the full picture, one figure for the report.
     """
     from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, recall_score
 
@@ -87,7 +87,7 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
 
 
 def mean_std(values: list[float]) -> tuple[float, float]:
-    """Mean and sample standard deviation; used by evaluate.py when aggregating seeds."""
+    """Mean and sample standard deviation, used by evaluate.py when aggregating seeds."""
     arr = np.asarray(values, dtype=np.float64)
     return float(arr.mean()), float(arr.std(ddof=1)) if len(arr) > 1 else 0.0
 
@@ -129,9 +129,9 @@ def run_id_from(cfg: dict) -> str:
 # *effective* settings keeps the signature honest in both directions: it never merges two
 # runs that really differ, and it never splits two runs that are computationally identical.
 #
-#   data_dir        which dataset was read (recorded; a fingerprint of the arrays is also
+#   data_dir        which dataset was read (recorded, a fingerprint of the arrays is also
 #                   stored in the result file and checked when a run is reused)
-#   device          CPU vs GPU changes the numerics; irrelevant for the numpy-only models
+#   device          CPU vs GPU changes the numerics, irrelevant for the numpy-only models
 #   lr/wd/batch/... training protocol: irrelevant for logreg and majority, which are fitted
 #                   in one shot
 _SHARED_KEYS = ("model", "data_dir", "frac", "val_mode", "n_val_subjects")
@@ -168,7 +168,7 @@ def effective_config(cfg: dict) -> dict:
       ``None``. They must therefore produce the same signature.
     * ``anytime_loss``: ignored unless the mask is causal (the multi-position loss only makes
       sense when each position summarises a prefix), and ``build_config`` already forces it
-      to False otherwise; normalised again here for older files.
+      to False otherwise, normalised again here for older files.
     """
     model = cfg.get("model", "transformer")
     keys = _FAMILY_KEYS.get(model, _SHARED_KEYS)
@@ -187,7 +187,7 @@ def config_signature(cfg: dict) -> str:
     WHY: the run id is a human-readable file name and deliberately omits some settings
     (learning rate, weight decay, batch size, ...). Two runs that differ only in an omitted
     setting would therefore produce the SAME file name. This signature is the full,
-    canonical form of everything that matters for this model family; train.py refuses to
+    canonical form of everything that matters for this model family, train.py refuses to
     reuse a stored result unless it matches, and evaluate.py refuses to average two different
     signatures under one id.
     """
@@ -227,7 +227,7 @@ def paired_stats(a: list[float], b: list[float], n_boot: int = 10000,
 
     WHY THIS AND NOT A t-TEST: with 3 seeds the normal approximation behind a t-test is
     meaningless. The sign-flip test enumerates all 2^n ways of assigning the signs of the
-    differences; it is exact for any n. With n = 3 its smallest attainable two-sided
+    differences, it is exact for any n. With n = 3 its smallest attainable two-sided
     p-value is 0.25, i.e. three seeds *cannot* establish a small effect. We report the
     number so that the word "significant" is only used when it is justified.
     """
@@ -289,13 +289,13 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu",
     except Exception as exc:                # noqa: BLE001
         if allow_legacy:
             print(f"[checkpoint] loading {Path(path).name} with weights_only=False because "
-                  f"--allow-legacy-checkpoint was given; only do this for trusted files")
+                  f"--allow-legacy-checkpoint was given, only do this for trusted files")
             return torch.load(path, map_location=map_location, weights_only=False)
         raise RuntimeError(
             f"{Path(path).name} cannot be loaded with weights_only=True (the safe default): "
             f"{type(exc).__name__}. Either the file is not a valid checkpoint, or it predates "
             f"the list-based scaler format written by this project. If you trust it, re-run "
-            f"with --allow-legacy-checkpoint; otherwise regenerate it."
+            f"with --allow-legacy-checkpoint, otherwise regenerate it."
         ) from exc
 
 
@@ -308,7 +308,7 @@ class Timer:
         return self
 
     def __exit__(self, *_exc_info):
-        # The three exception arguments are part of the context-manager protocol; they are
+        # The three exception arguments are part of the context-manager protocol, they are
         # unused here because the timer never suppresses an exception (returns False).
         self.seconds = time.perf_counter() - self._t0
         return False

@@ -1,12 +1,8 @@
 """
 attention.py -- hand-written multi-head self-attention and a transformer encoder block.
 
-WHY THIS FILE EXISTS
---------------------
-The SFC assignment says that for a project which *demonstrates* a mechanism, the important
-part of the algorithm must be visible in the student's own source code, and any borrowed
-implementation must be cited. We therefore implement scaled dot-product attention and
-multi-head attention ourselves, from the formulas, using only basic tensor operations.
+We implement scaled dot-product attention and multi-head attention ourselves,
+from the formulas, using only basic tensor operations.
 `torch.nn.MultiheadAttention` is used ONLY in tests/test_attention.py as a reference
 implementation to prove that this file is numerically correct.
 
@@ -58,11 +54,6 @@ def causal_mask(n: int, device: torch.device | None = None) -> torch.Tensor:
 
     `torch.tril` = "triangular lower": keeps the lower triangle (including the diagonal)
     and zeroes everything above it.
-
-    Why we need it in this project: with this mask the output at position t is a function
-    of timesteps 0..t only. That single property gives us "early classification" for free --
-    we can classify from the first 64 samples of a window by reading the output at
-    position 63, and the answer is guaranteed not to depend on samples 64..127.
     """
     return torch.tril(torch.ones(n, n, dtype=torch.bool, device=device))
 
@@ -85,11 +76,6 @@ def build_mask(n: int, mode: str, device: torch.device | None = None) -> torch.T
 # --------------------------------------------------------------------------------------
 class PositionalEncoding(nn.Module):
     """Add position information to token vectors.
-
-    WHY: self-attention is permutation-equivariant -- it only knows *which* vectors are in
-    the sequence, not *in what order*. If you shuffle the timesteps, every output is
-    shuffled the same way and the model cannot tell the difference. Time-series data is
-    meaningless without order, so we must inject the position explicitly.
 
     Four modes, selectable from the command line so the effect can be ablated:
 
@@ -119,7 +105,7 @@ class PositionalEncoding(nn.Module):
         self.max_len = max_len
 
         if mode == "sin":
-            # Precompute the (max_len, D) table once; it never changes during training.
+            # Precompute the (max_len, D) table once, it never changes during training.
             pe = torch.zeros(max_len, d_model)                      # (N, D)
             position = torch.arange(0, max_len, dtype=torch.float32).unsqueeze(1)  # (N, 1)
             # 10000^(-2k/D) written as exp(-2k/D * ln(10000)) for numerical stability,
@@ -169,7 +155,7 @@ class PositionalEncoding(nn.Module):
         if n > self.max_len:
             raise ValueError(f"sequence of length {n} exceeds max_len {self.max_len}")
 
-        # "sin" and "cos" both carry a precomputed table in the buffer `pe`; they differ
+        # "sin" and "cos" both carry a precomputed table in the buffer `pe`, they differ
         # only in how the table was built. (Missing the "cos" case here made the cosine
         # ablation silently identical to no positional encoding at all -- caught by
         # test_positional_encoding_modes_are_applied.)
@@ -221,10 +207,10 @@ def scaled_dot_product_attention(
     if mask is not None:
         if not bool(mask.any(dim=-1).all()):
             raise ValueError(
-                "attention mask leaves at least one query with no allowed key; "
+                "attention mask leaves at least one query with no allowed key, "
                 "every row must allow at least one position"
             )
-        # `masked_fill` is elementwise; the mask (N,N) broadcasts over (B,H,N,N).
+        # `masked_fill` is elementwise, the mask (N,N) broadcasts over (B,H,N,N).
         scores = scores.masked_fill(~mask, torch.finfo(scores.dtype).min)
 
     # STEP 3: softmax over the last axis = "over which source positions do I distribute
@@ -268,7 +254,7 @@ class MultiHeadSelfAttention(nn.Module):
 
         # Learnable projections. bias=False is the usual choice inside transformers
         # (the following LayerNorm makes biases redundant).
-        # Each is (D -> D); after reshaping it becomes H separate (D -> dk) maps.
+        # Each is (D -> D), after reshaping it becomes H separate (D -> dk) maps.
         self.w_q = nn.Linear(d_model, d_model, bias=False)
         self.w_k = nn.Linear(d_model, d_model, bias=False)
         self.w_v = nn.Linear(d_model, d_model, bias=False)
@@ -311,11 +297,11 @@ class MultiHeadSelfAttention(nn.Module):
 # One transformer encoder block
 # --------------------------------------------------------------------------------------
 class EncoderBlock(nn.Module):
-    """One transformer encoder block, with the two variants the SFC lecture mentions.
+    """One transformer encoder block, with two variants.
 
-    The block always has the same four ingredients (lecture "Transformerový blok"):
+    The block always has the same four ingredients:
     multi-head self-attention, a position-wise feed-forward network, residual connections
-    (the "reziduální stream") and LayerNorm. What changes between variants is the ORDER of
+    and LayerNorm. What changes between variants is the ORDER of
     normalisation and the activation inside the FFN.
 
     norm="pre"  (modern default, used by our main model):
@@ -324,14 +310,14 @@ class EncoderBlock(nn.Module):
       The residual path is a clean identity, so gradients flow without any scaling. A final
       LayerNorm is needed once, after the last block.
 
-    norm="post"  (the original 2017 paper; the lecture notes this as the variant
+    norm="post"  (the original 2017 paper, the lecture notes this as the variant
                   "LN po Attention"):
         x = LayerNorm(x + Dropout(Attention(x)))
         x = LayerNorm(x + Dropout(FFN(x)))
       No final LayerNorm is needed. Post-LN is more sensitive to the learning rate and
       usually wants warm-up, but it is what the original architecture used, so we test it.
 
-    activation="relu"  -> max(0, x)      (what the lecture shows: "FFN 2 vrstvy s ReLU")
+    activation="relu"  -> max(0, x)
     activation="gelu"  -> smooth ReLU    (what BERT/GPT use in practice)
 
     Two ideas worth remembering for the defence:
@@ -362,7 +348,7 @@ class EncoderBlock(nn.Module):
             raise ValueError(f"unknown activation: {activation!r}")
         self.norm = norm
 
-        # LayerNorm is created for both variants; only *where* it is applied differs.
+        # LayerNorm is created for both variants, only *where* it is applied differs.
         self.ln1 = nn.LayerNorm(d_model)
         self.ln2 = nn.LayerNorm(d_model)
 

@@ -1,19 +1,15 @@
 """
 tests/test_attention.py -- proof that the hand-written attention is correct.
 
-WHY TESTS IN A SCHOOL PROJECT
------------------------------
-The assignment asks for "at least a simple verification of implementation correctness",
-e.g. by comparison with a hand-computed example, a known result, or a reference
-implementation. This file does the reference-implementation version: it checks our
-attention against PyTorch's production implementation, and it checks the *properties* the
-architecture is supposed to have (causality, normalisation, permutation behaviour).
+This file checks our attention against PyTorch's production implementation,
+and it checks the *properties* the architecture is supposed to have
+(causality, normalisation, permutation behaviour).
 
 Each test states what it proves and why it matters. Run with no extra tools:
 
     .venv/bin/python tests/test_attention.py
 
-(They are also pytest-compatible if you have pytest installed.)
+(They are also pytest-compatible.)
 """
 
 from __future__ import annotations
@@ -70,7 +66,7 @@ def test_matches_torch_reference() -> None:
 
     assert torch.allclose(ours, theirs, atol=1e-5), \
         f"max difference {(ours - theirs).abs().max().item():.2e}"
-    # PyTorch averages the heads when asked for weights; we keep them separate, so we
+    # PyTorch averages the heads when asked for weights, we keep them separate, so we
     # average ourselves before comparing.
     assert torch.allclose(our_weights.mean(dim=1), their_weights, atol=1e-5)
 
@@ -134,7 +130,7 @@ def test_attention_weights_are_normalised() -> None:
 # 4. Why sqrt(d_k) is there: without it, softmax saturates
 # --------------------------------------------------------------------------------------
 def test_scaling_prevents_softmax_saturation() -> None:
-    """Unscaled scores make the softmax one-hot; dividing by sqrt(d_k) keeps it soft.
+    """Unscaled scores make the softmax one-hot, dividing by sqrt(d_k) keeps it soft.
 
     If q and k have independent, roughly unit-variance entries, the dot product of two
     d_k-dimensional vectors has variance d_k. With d_k = 256 the raw scores have a spread
@@ -167,8 +163,8 @@ def test_positional_encoding() -> None:
     """Positions must be distinguishable, bounded, and deterministic.
 
     * every row of the sinusoidal table must be unique -- otherwise two timesteps would be
-      indistinguishable, which is exactly the failure we are trying to prevent;
-    * values stay in [-1, 1] because they are sin/cos;
+      indistinguishable, which is exactly the failure we are trying to prevent,
+    * values stay in [-1, 1] because they are sin/cos,
     * learned embeddings have the right shape and receive gradients.
     """
     pe = PositionalEncoding(max_len=128, d_model=32, mode="sin")
@@ -325,7 +321,7 @@ def test_lecture_variants() -> None:
     """The block must work with ReLU instead of GELU and with post-LN instead of pre-LN.
 
     The SFC lecture shows the FFN with ReLU (not GELU) and discusses both LayerNorm
-    placements. These are exposed as --activation and --norm; this test makes sure the
+    placements. These are exposed as --activation and --norm, this test makes sure the
     causal-prefix guarantee survives the change (post-LN still normalises per position,
     so it cannot leak future information).
     """
@@ -392,7 +388,7 @@ def test_scaler_uses_only_the_training_subset() -> None:
     distribution of the other 95 %. The fix is to select first, then fit.
 
     Two assertions:
-      1. the scaler equals the one computed from the selected subset, replayed by hand;
+      1. the scaler equals the one computed from the selected subset, replayed by hand,
       2. changing only the EXCLUDED windows does not change the scaler at all.
     """
     import numpy as np
@@ -423,7 +419,7 @@ def test_scaler_uses_only_the_training_subset() -> None:
     assert np.allclose(prep["mean"], expected_mean, atol=1e-6)
     assert np.allclose(prep["std"], expected_std, atol=1e-6)
 
-    # corrupt ONLY the windows that are not selected; nothing may change
+    # corrupt ONLY the windows that are not selected, nothing may change
     excluded = np.ones(len(tr_idx), dtype=bool)
     excluded[keep] = False
     x2 = x.copy()
@@ -447,7 +443,7 @@ def test_load_test_uses_given_statistics() -> None:
     """Evaluating a checkpoint must use the checkpoint's own mean/std.
 
     A model trained on a data fraction was standardised with that subset's statistics.
-    `load_test` therefore takes the statistics explicitly instead of recomputing them; this
+    `load_test` therefore takes the statistics explicitly instead of recomputing them, this
     test pins the behaviour so that the demo (trained on 20 %) and the attention figures
     cannot silently fall back to full-training statistics.
     """
@@ -470,7 +466,7 @@ def test_load_test_uses_given_statistics() -> None:
 
 
 def test_prepare_rejects_invalid_fraction() -> None:
-    """frac must be in (0, 1]; 0, negative and > 1 are programmer errors, not silent no-ops."""
+    """frac must be in (0, 1], 0, negative and > 1 are programmer errors, not silent no-ops."""
     import numpy as np
     from unittest import mock
 
@@ -678,7 +674,7 @@ def test_summary_features_rejects_invalid_prefix() -> None:
 
 
 def test_cli_rejects_degenerate_training_parameters() -> None:
-    """--epochs 0 would leave no trained weights to load; it must be rejected up front."""
+    """--epochs 0 would leave no trained weights to load, it must be rejected up front."""
     import contextlib
     import io
 
@@ -687,7 +683,7 @@ def test_cli_rejects_degenerate_training_parameters() -> None:
     for bad in (["--epochs", "0"], ["--patience", "0"], ["--batch-size", "0"],
                 ["--depth", "0"], ["--frac", "0"], ["--frac", "1.5"]):
         try:
-            # argparse prints usage + error to stderr; that is expected here, not noise.
+            # argparse prints usage + error to stderr, that is expected here, not noise.
             with contextlib.redirect_stderr(io.StringIO()):
                 parse_args(bad)
         except SystemExit:
@@ -812,7 +808,7 @@ def test_masking_is_dtype_safe_and_rejects_empty_rows() -> None:
     assert bool(torch.isfinite(out).all())
     assert torch.allclose(w.sum(-1).float(), torch.ones(1, 1, 4), atol=1e-2)
 
-    # A query that may attend to nothing has no valid distribution; returning uniform
+    # A query that may attend to nothing has no valid distribution, returning uniform
     # weights over forbidden positions would be silently wrong.
     mask = torch.ones(3, 3, dtype=torch.bool)
     mask[0, :] = False
@@ -831,7 +827,7 @@ def test_masking_is_dtype_safe_and_rejects_empty_rows() -> None:
 def test_load_checkpoint_requires_explicit_opt_in() -> None:
     """A legacy (numpy-array) checkpoint must not trigger weights_only=False by itself.
 
-    The old fallback looked at the exception text for "numpy"; a malicious file could
+    The old fallback looked at the exception text for "numpy", a malicious file could
     produce such a message. Unsafe loading is now only reachable through an explicit
     `allow_legacy=True`, and an ordinary corrupt file simply raises.
     """
@@ -911,13 +907,13 @@ def test_explain_validates_index_and_head() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# 21. A missing checkpoint keeps its FileNotFoundError; it is not a "format" problem
+# 21. A missing checkpoint keeps its FileNotFoundError, it is not a "format" problem
 # --------------------------------------------------------------------------------------
 def test_load_checkpoint_preserves_filesystem_errors() -> None:
     """A nonexistent path must raise FileNotFoundError, not a misleading format error.
 
     The loader wraps genuine deserialisation failures in a message about invalid or legacy
-    checkpoints; a missing file or a permission problem has nothing to do with the format.
+    checkpoints, a missing file or a permission problem has nothing to do with the format.
     """
     import tempfile
     from pathlib import Path as P

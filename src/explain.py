@@ -1,13 +1,8 @@
 """
 explain.py -- walk ONE window through the trained network, step by step.
 
-WHY THIS FILE EXISTS
---------------------
-The assignment's demonstration variant asks for the algorithm to be inspectable ("krokování
-algoritmu", "vizualizace vnitřního stavu"), and the oral defence may ask you to explain any
-number the model produced. This script prints the key intermediate quantities for one real
-test window -- in detail for the first block, summarised for the rest -- following the same
-order as the lecture slides:
+This script prints the key intermediate quantities for one real
+test window in detail for the first block, summarised for the rest
 
     input -> token embedding -> + positional encoding
           -> [ LayerNorm -> Q,K,V -> scores -> mask -> softmax -> weighted values -> W_O ]
@@ -46,7 +41,7 @@ from utils import CLASS_NAMES
 def pick_window(x: np.ndarray, y: np.ndarray, class_name: str | None, index: int):
     """Return one standardised test window and its true label.
 
-    --class WALKING picks the `index`-th test window of that class; otherwise window `index`
+    --class WALKING picks the `index`-th test window of that class, otherwise window `index`
     of the whole test set is used. Using a real test window (not a random tensor) keeps the
     numbers interpretable. Indices are validated: a negative index would silently select
     from the end, and an index past the end raised a bare IndexError.
@@ -151,7 +146,7 @@ def step_through(model, window: np.ndarray, head: int = 0) -> dict:
 
     # ---------------------------------------------------------------- 1. embedding
     # Every timestep (9 sensor numbers) is projected to d_model numbers. For discrete
-    # inputs the lecture describes this as choosing a row of the embedding matrix E; for
+    # inputs the lecture describes this as choosing a row of the embedding matrix E, for
     # continuous sensor values it is the same idea implemented as a linear projection.
     h = model.input_proj(x)                                 # (1, T, D)
     out["embed"] = h
@@ -164,7 +159,7 @@ def step_through(model, window: np.ndarray, head: int = 0) -> dict:
 
     # ---------------------------------------------------------------- 3. attention
     block = model.blocks[0]
-    # In pre-LN the sub-layer receives LayerNorm(x); in post-LN it receives x directly.
+    # In pre-LN the sub-layer receives LayerNorm(x), in post-LN it receives x directly.
     z = block.ln1(h) if block.norm == "pre" else h
     out["normed"] = z
 
@@ -272,10 +267,10 @@ def print_report(model, out: dict, true_label: int, head: int) -> None:
         f"t={int(i)} ({float(p):.3f})" for p, i in zip(top.values, top.indices)))
     if model.mask_mode == "causal":
         mid = t_last // 2
-        print(f"      a middle query (t={mid}) can see {mid + 1} of {row.numel()} keys; "
+        print(f"      a middle query (t={mid}) can see {mid + 1} of {row.numel()} keys, "
               f"the other {row.numel() - mid - 1} weights are exactly 0 (masked future)")
     print(f"    weights reproduce the module's own attention: {out['weights_match_module']}")
-    print(f"    head output -> W_O -> {tuple(out['attn_out'].shape)}; "
+    print(f"    head output -> W_O -> {tuple(out['attn_out'].shape)}, "
           f"residual added -> {tuple(out['after_attn'].shape)}")
 
     print("\n[4] FEED-FORWARD (position-wise MLP)")
@@ -313,7 +308,7 @@ def save_figure(out: dict, true_label: int, head: int, path: Path) -> None:
     ax = axes[0, 1]
     # Same contrast rule as in visualize.py: the causal first row is degenerate (weight 1.0),
     # so it must not set the colour scale for everything else.
-    # A causal model's first query attends only to itself, so its weight is 1.0; detect that
+    # A causal model's first query attends only to itself, so its weight is 1.0, detect that
     # case instead of assuming it, because the same code also explains bidirectional models.
     pool = w[head][1:].ravel() if (w[head][0] == 1.0).any() else w[head].ravel()
     pool = pool[pool > 0]
@@ -352,7 +347,7 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ckpt", default="models/har_causal_transformer.pt")
     ap.add_argument("--class", dest="class_name", default=None, choices=CLASS_NAMES,
-                    help="activity to inspect; with --index, the index-th window of that class")
+                    help="activity to inspect, with --index, the index-th window of that class")
     ap.add_argument("--index", type=int, default=0,
                     help="window index: within the chosen class, or within the whole test set "
                          "when --class is omitted")
@@ -360,7 +355,7 @@ def main() -> int:
     ap.add_argument("--timesteps", action="store_true",
                     help="also classify from every prefix (causal models): the decision over time")
     ap.add_argument("--stride", type=int, default=8,
-                    help="step for --timesteps (default 8; the last timestep is always included)")
+                    help="step for --timesteps (default 8, the last timestep is always included)")
     ap.add_argument("--data-dir", default="data/raw")
     ap.add_argument("--out", default="results")
     ap.add_argument("--allow-legacy-checkpoint", action="store_true",
