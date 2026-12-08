@@ -1,0 +1,666 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{amsmath}
+\usepackage{hyperref}
+
+\graphicspath{{../results/}}
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  urlcolor=blue!50!black,
+  pdftitle={Figures in results -- what each plot shows},
+  pdfauthor={Adam Vesely}
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+\newcommand{\figref}[1]{\texttt{#1}}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries Figures in \texttt{results/}}\\[4pt]
+  {\Large What every plot shows, how to read it, and what not to conclude}\\[10pt]
+  {\large SFC project --- Adam Vesel\'y (xvesela00)}\\[2pt]
+  {\small Generated from the artefacts in \texttt{results/}}
+\end{center}
+
+\vspace{4pt}
+\hrule
+\vspace{10pt}
+
+\textbf{Scope.} There are nine distinct figures in \texttt{results/}. Each is stored twice: a
+vector \texttt{.pdf} for the report and a raster \texttt{.png} for slides and the README.
+The two files are the same plot; this document includes the PDF versions.
+
+\textbf{Common terms.}
+\begin{itemize}
+  \item \textbf{Macro-F1}: the unweighted mean of the six per-class F1 scores. It penalises a
+        model that ignores a hard or rare class.
+  \item \textbf{Accuracy}: the fraction of all windows classified correctly.
+  \item \textbf{Test}: the official nine held-out subjects (2{,}947 windows), never used for
+        model selection. \textbf{Validation}: four whole held-out subjects from the training
+        split, used for early stopping.
+  \item \textbf{Seed}: one independent training run with a different random initialisation
+        and shuffle. Most stochastic models have three seeds.
+  \item \textbf{Error bars}: one sample standard deviation over seeds, not a confidence
+        interval. With three seeds, they are coarse.
+  \item A \textbf{prefix} of length $k$ means the first $k$ timesteps of a 128-sample window.
+        At 50\,Hz, 128 samples = 2.56\,s and 16 samples = 0.32\,s.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}p{0.36\linewidth}p{0.58\linewidth}@{}}
+\toprule
+Figure & What it answers\\
+\midrule
+\figref{fig\_main\_comparison} & Which headline model has the best test score at full data?\\
+\figref{fig\_data\_efficiency} & How does each model improve as training data grows?\\
+\figref{fig\_early\_classification} & How accurate is each model with only the first $k$
+timesteps?\\
+\figref{fig\_training\_curves} & What does validation look like during training, and why is
+early stopping noisy?\\
+\figref{fig\_confusion} & Which classes does the best transformer confuse?\\
+\figref{fig\_attention\_maps} & What does one attention head look at in two example windows?\\
+\figref{fig\_attention\_lags} & On average over the test set, how does attention depend on
+time lag versus uniform attention?\\
+\figref{inspect\_sitting} & Walk one SITTING window through the model: input, attention,
+probabilities.\\
+\figref{inspect\_sitting\_timesteps} & How does the decision for that window evolve as more
+timesteps arrive?\\
+\bottomrule
+\end{tabular}
+\caption{Quick map of the nine figures.}
+\end{table}
+
+\tableofcontents
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Headline comparison (\figref{fig\_main\_comparison})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{fig_main_comparison.pdf}
+  \caption{Test macro-F1 for the six headline models at 100\,\% of the training data.
+  Horizontal bars are sorted worst-to-best from bottom to top; error bars are $\pm$ one
+  standard deviation over three seeds (deterministic baselines: one run).}
+\end{figure}
+
+\textbf{What it is.} A bar chart of the six headline models at full training data: CNN,
+causal+anytime transformer, GRU, bidirectional transformer, logistic regression, and the
+majority-class baseline.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item $x$: test macro-F1. $y$: model name. Bars are sorted worst-to-best from bottom to
+        top, so the top bar is the best point estimate.
+  \item Error bars are $\pm$ one std over seeds. Logistic regression and majority are
+        deterministic, so they have a single run and no visible spread.
+  \item Blue bars are transformers; grey bars are the other models. Values at the bar ends
+        are the mean macro-F1 to three decimals.
+  \item The axis is padded slightly below zero by the plotting code; that is cosmetic, not a
+        negative score.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Model & Test macro-F1 & Seeds\\
+\midrule
+1D CNN & $0.9152 \pm 0.0111$ & 3\\
+Transformer causal+anytime & $0.9001 \pm 0.0204$ & 3\\
+GRU & $0.8908 \pm 0.0139$ & 3\\
+Transformer bidirectional & $0.8773 \pm 0.0128$ & 3\\
+Logistic regression & $0.8260$ & 1\\
+Majority class & $0.0514$ & 1\\
+\bottomrule
+\end{tabular}
+\caption{Numbers shown in \figref{fig\_main\_comparison}.}
+\end{table}
+
+\textbf{How to read it.}
+\begin{itemize}
+  \item The CNN has the highest point estimate, 1.5 points above the causal transformer.
+  \item The error bars overlap heavily. This chart alone does \emph{not} establish a
+        significant difference. The paired comparison is stronger: Transformer $-$ CNN
+        $= -1.5$ points, 95\,\% interval $[-4.1,+0.6]$, which crosses zero.
+  \item The majority-class bar is deliberately included as a trivial baseline. Its macro-F1
+        is very low because predicting one class gives zero F1 for the other five.
+  \item The logistic regression is the classical hand-feature baseline; the deep models gain
+        roughly 6--9 points over it.
+  \item This figure excludes ablations and data-fraction runs; those are shown elsewhere.
+\end{itemize}
+
+\textbf{What not to conclude.} ``CNN is significantly better.'' The correct conclusion is:
+the CNN has the higher point estimate, but the difference is not resolvable with three seeds.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Data efficiency (\figref{fig\_data\_efficiency})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{fig_data_efficiency.pdf}
+  \caption{Test macro-F1 against the fraction of training windows used, for all five
+  headline models. The $x$-axis is logarithmic; error bars are $\pm$ one std over three
+  seeds. Logistic regression is deterministic, so its bars have zero width by construction.}
+\end{figure}
+
+\textbf{What it is.} Test macro-F1 as a function of how much of the training set was used.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item $x$: fraction of training windows used on a log scale: 5, 10, 25, 50, 100\,\%.
+        The corresponding counts are about 296, 592, 1{,}479, 2{,}958 and 5{,}916 windows.
+  \item $y$: test macro-F1. One line per model family; each point is the mean over seeds.
+  \item Error bars are $\pm$ one std over three seeds. Logistic regression is deterministic,
+        so its error bars are zero.
+  \item Styles: CNN blue circles/solid; causal transformer orange squares/solid; GRU green
+        triangles/solid; bidirectional transformer purple diamonds/dashed; logistic
+        regression grey crosses/dotted.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & 5\,\% & 10\,\% & 25\,\% & 50\,\% & 100\,\%\\
+\midrule
+1D CNN & 0.901 & 0.901 & 0.921 & 0.922 & 0.915\\
+Transformer causal+anytime & 0.843 & 0.860 & 0.886 & 0.879 & 0.900\\
+GRU & 0.795 & 0.869 & 0.861 & 0.884 & 0.891\\
+Transformer bidirectional & 0.830 & 0.836 & 0.849 & 0.874 & 0.877\\
+Logistic regression & 0.792 & 0.797 & 0.816 & 0.823 & 0.826\\
+\bottomrule
+\end{tabular}
+\caption{Values plotted in \figref{fig\_data\_efficiency}.}
+\end{table}
+
+\textbf{How to read it.}
+\begin{itemize}
+  \item The CNN is almost flat: it already reaches 0.901 with 296 windows and stays between
+        0.90 and 0.92. Its local-convolution prior is enough for this task.
+  \item The causal transformer improves substantially with data: 0.843 to 0.900, about
+        $+5.7$ points. It is the most data-hungry model.
+  \item The bidirectional transformer improves more gently, 0.830 to 0.877.
+  \item The GRU rises from 0.795 to 0.891 but is noisy: its 10\,\% point is higher than its
+        25\,\% point because of seed noise, not a real reversal.
+  \item The logistic regression is weakest throughout and improves only slightly.
+  \item The CNN's lead over the best transformer shrinks from 5.8 points at 5\,\% to 1.5
+        points at 100\,\%. The curves do not cross inside the observed range.
+  \item The causal transformer's 50\,\% point (0.879) is slightly below its 25\,\% point
+        (0.886); that dip is within seed noise, not a real non-monotonic effect.
+\end{itemize}
+
+\textbf{What not to conclude.} ``Attention would catch up with more data.'' The curves do not
+cross in the data we have, and the figure does not justify extrapolating beyond 100\,\%.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Early classification (\figref{fig\_early\_classification})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{fig_early_classification.pdf}
+  \caption{Test accuracy versus the number of timesteps available at prediction time. Points
+  are means over three seeds; error bars are $\pm$ one std. The axis is a sensor-observation
+  budget (50\,Hz; 128 samples = 2.56\,s), not measured wall-clock latency.}
+\end{figure}
+
+\textbf{What it is.} Test accuracy when the model may use only the first $k$ timesteps of a
+window.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item $x$: timesteps available: 16, 32, 48, 64, 80, 96, 112, 128. At 50\,Hz, 128 samples
+        = 2.56\,s and 16 samples = 0.32\,s.
+  \item $y$: test accuracy, not macro-F1.
+  \item Points are means over three seeds; error bars are $\pm$ one std.
+  \item Four models: 1D CNN, causal+anytime transformer, GRU, bidirectional transformer.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Model & 16 & 32 & 64 & 128\\
+\midrule
+1D CNN & 0.841 & 0.895 & 0.912 & 0.914\\
+Transformer causal+anytime & 0.846 & 0.881 & 0.894 & 0.900\\
+GRU & 0.705 & 0.808 & 0.870 & 0.890\\
+Transformer bidirectional & 0.683 & 0.812 & 0.860 & 0.879\\
+\bottomrule
+\end{tabular}
+\caption{Accuracy at selected prefix lengths in \figref{fig\_early\_classification}. The
+remaining prefix lengths lie between these points.}
+\end{table}
+
+\textbf{How to read it.}
+\begin{itemize}
+  \item At 16 timesteps, the causal transformer and the CNN are effectively tied: 0.846 vs
+        0.841.
+  \item From 32 timesteps onward, the CNN is better: 0.895 vs 0.881 at 32, and 0.914 vs
+        0.900 at 128.
+  \item The GRU and bidirectional transformer are much worse at very short prefixes because
+        they were trained on full windows and are simply truncated at inference. They catch
+        up as more timesteps become available.
+  \item The causal transformer is the only model here trained with the \emph{anytime loss},
+        so its prefix results are exact results from one trained model. For a $k$-sample
+        prediction it computes only $k$ timesteps.
+  \item The CNN curve is made by truncating the same CNN trained on full windows; it is
+        \emph{not} retrained per prefix. It is therefore evaluated outside its training
+        distribution. A fully fair latency comparison would require retraining the CNN
+        separately for each prefix length.
+\end{itemize}
+
+\textbf{What not to conclude.} ``The transformer is more accurate at short prefixes.'' The
+correct claim is: the transformer gives exact prefix predictions from one model, but the
+truncated CNN is comparable at 16 and better from 32 onward. The advantage is exactness and
+one model for all latencies, not accuracy.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Training curves (\figref{fig\_training\_curves})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\linewidth]{fig_training_curves.pdf}
+  \caption{Validation macro-F1 per epoch for the four neural headline models, first seed of
+  each model. No error bars: this is one seed per line. The lines stop when early stopping
+  ended each run.}
+\end{figure}
+
+\textbf{What it is.} Validation macro-F1 during training for the four neural headline models,
+using only the first seed of each model.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item $x$: epoch number. $y$: validation macro-F1.
+  \item One line per model. No error bars, because this is one seed only.
+  \item Lines stop when that run's early stopping ended it.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Model & Epochs run & Best epoch & Best validation macro-F1\\
+\midrule
+1D CNN & 9 & 1 & 0.990\\
+GRU & 13 & 5 & 0.974\\
+Transformer causal+anytime & 13 & 5 & 0.963\\
+Transformer bidirectional & 12 & 4 & 0.932\\
+\bottomrule
+\end{tabular}
+\caption{Training-run details behind \figref{fig\_training\_curves}.}
+\end{table}
+
+\textbf{How to read it.}
+\begin{itemize}
+  \item The curves rise quickly, then fluctuate or decline. The validation set is close to
+        saturation, so the best epoch can be very early --- the CNN's best validation score
+        is at epoch 1, after which the curve mostly falls.
+  \item Early stopping keeps the best validation epoch, not the last epoch. That protects the
+        test score, but it also means model selection is noisy: a different seed can select a
+        different epoch.
+  \item This figure is about validation behaviour and model selection, not test performance.
+        The absolute validation values are higher than the test values because the four
+        validation subjects are easier than the nine test subjects.
+  \item It intentionally shows one seed so the plot remains readable; it is not an average
+        over seeds.
+\end{itemize}
+
+\textbf{What not to conclude.} ``The CNN is better because its validation curve is highest.''
+Validation and test are different subject sets; the figure's point is the noise and
+saturation, not a model ranking.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Confusion matrix (\figref{fig\_confusion})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.68\linewidth]{fig_confusion.pdf}
+  \caption{Confusion matrix of the best transformer family (causal+anytime), seed 0, on the
+  2{,}947 test windows. Rows are true classes, columns are predicted classes. Cell values
+  are counts; colour intensity follows the same counts.}
+\end{figure}
+
+\textbf{What it is.} The $6\times6$ confusion matrix of the best transformer family on the
+test set.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item Rows: true class. Columns: predicted class.
+  \item Class order: WALKING, WALKING\_UPSTAIRS, WALKING\_DOWNSTAIRS, SITTING, STANDING,
+        LAYING. Tick labels shorten ``WALKING\_'' to ``WALK\_''.
+  \item Colour intensity is the count; the colour bar is in counts. Each cell is annotated
+        with its integer count.
+  \item Diagonal cells are correct predictions; off-diagonal cells are errors.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+true $\backslash$ predicted & WALK & WALK\_UP & WALK\_DOWN & SITTING & STANDING & LAYING\\
+\midrule
+WALK & 449 & 2 & 45 & 0 & 0 & 0\\
+WALK\_UP & 51 & 387 & 32 & 0 & 1 & 0\\
+WALK\_DOWN & 8 & 4 & 408 & 0 & 0 & 0\\
+SITTING & 0 & 2 & 0 & 378 & 106 & 5\\
+STANDING & 0 & 0 & 0 & 106 & 426 & 0\\
+LAYING & 0 & 0 & 0 & 0 & 0 & 537\\
+\bottomrule
+\end{tabular}
+\caption{Counts in \figref{fig\_confusion}. Total: 2{,}947 test windows.}
+\end{table}
+
+\textbf{How to read it.}
+\begin{itemize}
+  \item The dominant confusion is \textbf{SITTING $\leftrightarrow$ STANDING}: 106 true
+        SITTING predicted as STANDING, and 106 true STANDING predicted as SITTING. These are
+        static postures with a small trunk-angle difference.
+  \item The transformer also confuses stair directions: 45 true WALKING predicted as
+        WALKING\_UPSTAIRS, 51 the reverse, and 32 true WALKING\_UPSTAIRS predicted as
+        WALKING\_DOWNSTAIRS.
+  \item LAYING is perfectly classified in this run (537/537).
+  \item The matrix is from seed 0 of the causal+anytime model. Its accuracy is 0.877 and
+        macro-F1 0.877 for this seed; the three-seed mean macro-F1 is 0.900. The matrix is
+        not averaged across seeds, because averaging counts across runs would obscure the
+        per-run error pattern.
+  \item The figure title says ``best transformer'' because the code selects the transformer
+        family with the highest mean macro-F1, but the matrix itself is the first seed of
+        that family.
+\end{itemize}
+
+\textbf{What not to conclude.} ``The transformer only confuses SITTING and STANDING.'' That
+is more true of the CNN; the transformer additionally loses some stair-direction structure.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Attention maps (\figref{fig\_attention\_maps})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\linewidth]{fig_attention_maps.pdf}
+  \caption{Layer-1 attention matrices for one WALKING and one SITTING test window, one panel
+  per head. Rows are activities; columns are heads 1--4. Colour is attention weight on a
+  shared scale; the causal mask makes each matrix lower-triangular.}
+\end{figure}
+
+\textbf{What it is.} A qualitative view of the first-layer attention matrices for two example
+windows.
+
+\textbf{Layout and axes.}
+\begin{itemize}
+  \item Two rows: one WALKING window and one SITTING window (the first test window of each
+        class).
+  \item Four columns: heads 1--4. Each panel is a $128\times128$ attention matrix for one
+        window and one head.
+  \item $x$: key timestep. $y$: query timestep. Colour: attention weight.
+  \item The colour scale is shared across all panels so colours are comparable. The limit is
+        the 99th percentile of the non-degenerate rows. With a causal mask, the first query
+        can only attend to itself and has weight 1.0; including that single entry would wash
+        out everything else.
+  \item The causal mask makes the matrices lower-triangular: a query at time $t$ can only
+        attend to keys $\le t$. Future positions above the diagonal are zero.
+\end{itemize}
+
+\textbf{How to read a panel.}
+\begin{itemize}
+  \item Bright diagonal: the head looks at the same timestep.
+  \item Bright band just below the diagonal: the head looks at previous timesteps, i.e.\
+        local smoothing.
+  \item Bright vertical or horizontal stripe / isolated spot: the head strongly attends to
+        a particular timestep or set of timesteps.
+  \item A nearly uniform row: the head is averaging many timesteps.
+  \item The first row is degenerate: only one visible key, so its weight is 1.0.
+\end{itemize}
+
+\textbf{What the examples show.}
+\begin{itemize}
+  \item The panels are not uniformly grey: individual heads put strong weight on particular
+        keys in these windows, so the heatmaps look more structured than ``uniform
+        attention''.
+  \item But these are illustrative examples. Across the whole test set, the causal model is
+        only mildly selective: normalised entropy is 0.77--0.84 (1.0 = uniform),
+        self-attention is 1.17--1.42$\times$ chance, and the average recency bias is weak.
+  \item Do not assign a fixed ``role'' to a head from one window. The maps show what one
+        head did on one window; the aggregate statistics are in
+        \figref{fig\_attention\_lags} and the causal attention-statistics JSON.
+\end{itemize}
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Attention by lag (\figref{fig\_attention\_lags})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\linewidth]{fig_attention_lags.pdf}
+  \caption{Mean attention weight by time lag, divided by the exact uniform baseline, for the
+  four layer-1 heads of the causal model over all 2{,}947 test windows. The dashed line at
+  1.0 means ``same as uniform attention''.}
+\end{figure}
+
+\textbf{What it is.} The quantitative, whole-test-set summary of how attention depends on
+time lag.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item $x$: lag in timesteps. 0 = same timestep, 1 = one timestep back, \ldots, 127 = the
+        beginning of the window.
+  \item $y$: mean attention weight divided by the exact uniform baseline for that lag.
+  \item Dashed line at 1.0 = ``same as uniform attention''. Ratio $>1$ means more weight
+        than chance; ratio $<1$ means less.
+  \item Four lines: heads 1--4, layer 1.
+  \item The raw weights are not plotted because a causal query at an early position sees
+        fewer keys, so even perfectly uniform attention would produce a declining raw-weight
+        curve. The ratio removes that artefact.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Head & Self / chance & Norm.\ entropy & Ratio lag 0 & Ratio lag 4 & Mean ratio, lags 64--127\\
+\midrule
+1 & 1.18$\times$ & 0.840 & 1.15 & 1.28 & 0.74\\
+2 & 1.41$\times$ & 0.771 & 1.34 & 1.12 & 0.61\\
+3 & 1.17$\times$ & 0.817 & 1.14 & 1.34 & 0.48\\
+4 & 1.42$\times$ & 0.819 & 1.34 & 1.34 & 0.43\\
+\bottomrule
+\end{tabular}
+\caption{Approximate causal-model attention statistics behind \figref{fig\_attention\_lags}.}
+\end{table}
+
+\textbf{How to read it.}
+\begin{itemize}
+  \item All four heads put more than uniform weight on recent timesteps (ratios above 1 near
+        lag 0) and less on distant timesteps (ratios below 1 at long lags). This is a weak
+        recency bias.
+  \item Head 1 is the mildest and flattest; head 2 is strongly self-focused; head 3 increases
+        its preference up to about lag 4; head 4 has the strongest short-lag excess and the
+        steepest drop at long lags.
+  \item Normalised entropy 0.77--0.84 means the distributions are broad: 1.0 would be
+        perfectly uniform, so these heads are only mildly selective.
+  \item The bidirectional model is not plotted here, but its JSON statistics are even closer
+        to uniform: self-weight 0.85--1.02$\times$ chance, entropy 0.80--0.87, and lag ratios
+        within about 15\,\% of uniform at every lag.
+  \item This is the evidence behind the interpretation that the transformer behaves more like
+        a per-timestep MLP with weighted averaging than like a model that learns sharp
+        temporal lookups. That helps explain why the CNN's local-convolution prior wins on
+        this task.
+\end{itemize}
+
+\textbf{What not to conclude.} ``Attention is uniform and therefore useless.'' It is not
+exactly uniform; there is a small but consistent recency bias. The correct claim is that the
+learned selectivity is weak.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{One SITTING window through the model (\figref{inspect\_sitting})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{inspect_sitting.pdf}
+  \caption{Four-panel walkthrough of one real SITTING test window (window 31): input,
+  layer-1 head-1 attention, the last query row, and the output probabilities.}
+\end{figure}
+
+\textbf{What it is.} A four-panel walkthrough of a single real test window, not an aggregate
+result. It is a demo/qualitative figure.
+
+The window is test window 31, true class \textbf{SITTING}. The model is the default causal
+transformer: two layers, four heads, $d_{\text{model}}=64$.
+
+\textbf{Panel 1 --- input.}
+\begin{itemize}
+  \item $x$: timestep 0--127. $y$: no ticks; the nine standardised sensor channels are
+        offset by $3\times$ channel index so they can be seen separately.
+  \item Channel order: body acceleration $x/y/z$, body gyroscope $x/y/z$, total acceleration
+        $x/y/z$.
+  \item This shows the raw signal the model sees. The vertical offsets are only for
+        visibility; the actual values are standardised.
+\end{itemize}
+
+\textbf{Panel 2 --- attention weights, head 1.}
+\begin{itemize}
+  \item $x$: key timestep. $y$: query timestep. Colour: attention weight, layer 1, head 1.
+  \item Causal lower-triangular structure; the first row is degenerate and excluded from the
+        colour scale.
+  \item This shows which timesteps each query used in this particular window.
+\end{itemize}
+
+\textbf{Panel 3 --- last query row.}
+\begin{itemize}
+  \item $x$: key timestep. $y$: attention weight.
+  \item This is exactly the bottom row of panel 2: where the final timestep's query looks.
+  \item For this window, the largest weights are at keys 25 (0.028), 24 (0.023), 26 (0.023),
+        27 (0.018) and 33 (0.017). Uniform attention would be $1/128\approx0.008$, so these
+        are peaks of roughly $3\times$ uniform, but still small in absolute terms. The
+        attention is broad with a local concentration around timesteps 24--33.
+\end{itemize}
+
+\textbf{Panel 4 --- output probabilities.}
+\begin{itemize}
+  \item $x$: probability 0--1. $y$: the six activity classes.
+  \item The predicted class is highlighted in blue; the true class is in the panel title.
+  \item For this window: \textbf{STANDING 0.7009}, SITTING 0.2977, LAYING 0.0008, all others
+        essentially zero.
+  \item The model is wrong: true SITTING, predicted STANDING. This is a concrete example of
+        the dominant SITTING $\leftrightarrow$ STANDING confusion.
+\end{itemize}
+
+\textbf{What not to conclude.} This is one window, deliberately useful for showing a failure
+mode. It is not an average and does not estimate the overall error rate.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{Decision forming over time (\figref{inspect\_sitting\_timesteps})}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.96\linewidth]{inspect_sitting_timesteps.pdf}
+  \caption{The same SITTING window classified from every prefix with stride 8. Top:
+  probability of the final prediction (STANDING) as more timesteps arrive. Bottom: predicted
+  class at each prefix. The true class is SITTING throughout.}
+\end{figure}
+
+\textbf{What it is.} The same SITTING window, but classified from every prefix with stride 8:
+1, 9, 17, \ldots, 121, 128 timesteps. It shows the model's answer as more sensor data
+arrives.
+
+\textbf{Axes and encoding.}
+\begin{itemize}
+  \item $x$: number of timesteps used. At 50\,Hz, 50 steps = 1\,s.
+  \item Top panel: $P(\text{final prediction})$ --- the probability of the final predicted
+        class, STANDING. $y$-axis 0--1.
+  \item Bottom panel: predicted class at each prefix, as a step plot.
+  \item Both panels share the same $x$-axis.
+\end{itemize}
+
+\textbf{What happens.}
+\begin{itemize}
+  \item At 1 and 9 timesteps the model predicts SITTING.
+  \item At 17 timesteps it flips to STANDING, then back to SITTING at 25, then locks onto
+        STANDING from 33 timesteps ($\approx0.66$\,s) onward.
+  \item The confidence in STANDING rises from 0.073 at 1 timestep to a peak of 0.784 at 73
+        timesteps ($\approx1.46$\,s), fluctuates, and ends at 0.701 at the full 128 timesteps.
+  \item The true class is SITTING, so the model settles on the wrong answer. This is the
+        temporal view of the same SITTING $\to$ STANDING failure shown in
+        \figref{inspect\_sitting}.
+  \item The top panel is probability of the \emph{final} prediction, not probability of the
+        true class. Early points where the model predicts SITTING therefore have low
+        $P(\text{STANDING})$.
+\end{itemize}
+
+\textbf{What not to conclude.} This is one window, and the $x$-axis is the number of observed
+timesteps, not measured latency. It illustrates how a decision can become confidently wrong
+early; it is not an average early-classification curve. The aggregate version is
+\figref{fig\_early\_classification}.
+
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section*{The overall story}
+\addcontentsline{toc}{section}{The overall story}
+
+\begin{enumerate}
+  \item \figref{fig\_main\_comparison}: the CNN has the best point estimate; the transformer
+        is 1.5 points behind, and the paired interval crosses zero.
+  \item \figref{fig\_data\_efficiency}: the CNN is already strong with 296 windows; attention
+        improves with more data but does not catch up within the available data.
+  \item \figref{fig\_early\_classification}: the causal transformer's contribution is exact
+        prefix prediction from one model, not higher accuracy; the truncated CNN is
+        comparable at 16 and better from 32.
+  \item \figref{fig\_training\_curves}: validation is saturated and early stopping is noisy,
+        which is why the three-seed uncertainty matters.
+  \item \figref{fig\_confusion}: the main errors are SITTING $\leftrightarrow$ STANDING, plus
+        some stair-direction confusion for the transformer.
+  \item \figref{fig\_attention\_maps}: individual heads can look structured on individual
+        windows, but these are illustrative.
+  \item \figref{fig\_attention\_lags}: averaged over the test set, attention is only mildly
+        selective, with a weak recency bias.
+  \item \figref{inspect\_sitting}: a concrete misclassified window, showing the input,
+        attention and output probabilities.
+  \item \figref{inspect\_sitting\_timesteps}: the same window's decision forming over time
+        --- it becomes confidently wrong.
+\end{enumerate}
+
+\vspace{6pt}
+\textbf{Regeneration.} The aggregate figures come from
+\texttt{.venv/bin/python src/evaluate.py}; the attention figures from
+\texttt{src/visualize.py}; the two \texttt{inspect\_*} figures from
+\texttt{src/explain.py --class SITTING [--timesteps]}.
+
+\end{document}
