@@ -53,8 +53,8 @@
     \begin{column}{0.48\textwidth}
       \textbf{Protocol}\\[2pt]
       \small
-      Subject-disjoint; scaler on train only\\
-      3 seeds; paired 95\,\% CIs\\[6pt]
+      Subject-disjoint, scaler on train only\\
+      3 seeds, paired 95\,\% CIs\\[6pt]
       \textbf{Contribution}\\[2pt]
       Hand-written multi-head attention\\
       Causal mask + anytime loss
@@ -90,10 +90,9 @@
 
       \vspace{0.25cm}
       \footnotesize
-      CNN has the higher point estimate:\\
-      Transformer $-$ CNN $= -1.5$ points;\\
-      95\,\% paired interval $[-4.1,+0.6]$ crosses zero;\\
-      with 3 seeds not distinguishable.
+      Transformer $-$ CNN $= -1.5$ points,\\
+      95\,\% paired interval $[-4.1,+0.6]$ crosses zero,\\
+      the two are not distinguishable with 3 seeds.
     \end{column}
     \begin{column}{0.50\textwidth}
       \includegraphics[width=\linewidth]{fig_data_efficiency.pdf}
@@ -102,27 +101,27 @@
 
   \vspace{0.2cm}
   \footnotesize
-  CNN plateaus with 296 windows; transformer still below at 100\,\%. Timings: 16-core CPU.
+  CNN plateaus with 296 windows, transformer still below at 100\,\%. Timings: 16-core CPU.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 4
 \begin{frame}
   \frametitle{Prefix prediction: exactness, not higher accuracy}
   \centering
-  \vspace*{0.1cm}
-  \includegraphics[trim=0bp 3bp 5bp 19bp,clip,width=0.72\linewidth]{fig_early_classification.pdf}
+  \vspace*{0.35cm}
+  \includegraphics[trim=0bp 3bp 5bp 19bp,clip,width=0.70\linewidth]{fig_early_classification.pdf}
 
   \vspace{0.1cm}
   \footnotesize
-  CNN truncated per prefix, not retrained; comparable at 16 samples, better at 32+;\\
-  $x$ = sensor-observation budget, not measured latency.
+  Exact prefixes from one model, CNN truncated per prefix, not retrained,\\
+  comparable at 16 samples, better at 32+, $x$ = sensor-observation budget, not measured latency.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 5
 \begin{frame}
   \frametitle{Conclusion: what the results do—and do not—show}
   \begin{itemize}
-    \item \textbf{Main finding:} CNN 0.915 vs transformer 0.900; training 20\,s vs 375\,s.
+    \item \textbf{Main finding:} CNN 0.915 vs transformer 0.900, training 20\,s vs 375\,s.
     \item The paired interval $[-4.1,+0.6]$ crosses zero: with 3 seeds, the difference
           is not distinguishable---not evidence of equivalence.
     \item The wider-model comparison also changed learning rate, epochs and patience:
@@ -133,7 +132,7 @@
 
   \vfill
   \begin{beamercolorbox}[wd=\textwidth,sep=6pt,rounded=true]{block body}
-    \small\textbf{Bottom line:} exact prefix curves are the contribution;\\
+    \small\textbf{Bottom line:} exact prefix curves are the contribution,\\
     the accuracy gap is not resolvable with 3 seeds.
   \end{beamercolorbox}
 \end{frame}
