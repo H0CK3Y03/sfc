@@ -64,9 +64,9 @@ apt_install_pip() {
     command -v sudo >/dev/null 2>&1 || return 1
     apt="sudo apt-get"
   fi
-  echo "   installing python3-pip and python3${PYVER}-venv (one-off, needs administrator rights)"
+  echo "   installing python3-pip and python${PYVER}-venv (one-off, needs administrator rights)"
   $apt update || return 1
-  $apt install -y python3-pip "python3${PYVER}-venv" || $apt install -y python3-pip python3-venv
+  $apt install -y python3-pip "python${PYVER}-venv" || $apt install -y python3-pip python3-venv
 }
 
 echo "== 2/5  creating virtual environment (.venv) =="
@@ -99,7 +99,7 @@ if [ ! -d .venv ]; then
     python3 -m venv --without-pip --system-site-packages .venv || {
       echo "error: cannot create a virtual environment with this interpreter." >&2
       echo "       Install the venv package for this Python, e.g.:" >&2
-      echo "           sudo apt install python3-pip python3${PYVER}-venv" >&2
+      echo "           sudo apt install python3-pip python${PYVER}-venv" >&2
       echo "       or run the project with an interpreter that already has PyTorch," >&2
       echo "       see 'PY=<path> bash run_demo.sh'." >&2
       exit 1
@@ -136,7 +136,7 @@ else
     done
     echo >&2
     if [ "$(id -u)" -eq 0 ]; then apt_hint="apt-get"; else apt_hint="sudo apt-get"; fi
-    echo "       (a) $apt_hint install -y python3-pip python3${PYVER}-venv   then re-run" >&2
+    echo "       (a) $apt_hint install -y python3-pip python${PYVER}-venv   then re-run" >&2
     echo "       (b) PY=<interpreter> bash run_demo.sh   (one that already has torch)" >&2
     echo "       (c) offline wheels, if this machine has no network" >&2
     exit 1

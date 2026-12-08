@@ -173,14 +173,23 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 
 ```
 .
-├── install.sh                 installation (no root, local venv)
+├── install.sh                 installation (no root; venv; --apt for images without pip)
 ├── run_demo.sh                short demonstration run (~2 min)
-├── run_evaluate.sh            rebuild tables and figures from runs/
+├── run_evaluate.sh            rebuild tables and figures from runs/main
 ├── run_explain.sh             step-by-step walkthrough of one window
 ├── run_experiment.sh          full experiment grid (resumable)
-├── requirements.txt
+├── make_submission.sh         build n-login.zip, with a required-file preflight
+├── requirements.txt, .gitattributes, .gitignore
+├── README.md, CHECKLIST.md    documentation; requirement-by-requirement checklist
 ├── data/
 │   └── download.py            dataset download, unpacking, checksum, verification
+├── docs/
+│   ├── lecture-mapping.md     which lecture slide each piece of code implements
+│   ├── defence-preparation.md every point of the automated grading, with answers
+│   └── defence-demo.md        how to present and demo in the 3+7 minute slot
+├── models/
+│   ├── README.md              the trained checkpoint: command, config, hardware, usage
+│   └── har_causal_transformer.pt   bundled model (default for run_explain.sh)
 ├── src/
 │   ├── attention.py           ← hand-written multi-head attention, positional encoding,
 │   │                            encoder block. The core of the project.
@@ -188,18 +197,18 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 │   ├── models.py              transformer / CNN / GRU / logreg / majority
 │   ├── train.py               one run: train, early-stop, evaluate, log JSON + checkpoint
 │   ├── evaluate.py            aggregate seeds → tables (CSV/Markdown) and figures
-│   ├── visualize.py           attention heatmaps and attention-by-lag profiles
-│   ├── explain.py             step-by-step forward pass for one window (for the defence)
-│   └── utils.py               seeding, metrics, JSON logging
+│   ├── visualize.py           attention heatmaps, lag profile, attention statistics
+│   ├── explain.py             step-by-step forward pass; --timesteps sweeps the window
+│   └── utils.py               seeding, metrics, JSON logging, checkpoint loading
 ├── tests/
-│   └── test_attention.py      32 correctness tests (attention, masking, data order, inputs, checkpoint stats, odd widths, archive safety)
+│   └── test_attention.py      32 correctness tests
 ├── report/
-│   ├── report.pdf             the submitted technical report (4-6 pages)
+│   ├── report.pdf             the technical report (6 pages)
 │   ├── report.tex             its LaTeX source (build: pdflatex report.tex, twice)
 │   ├── outline.md             page budget and writing plan
 │   └── theory-notes.md        report-ready explanations with all the numbers
 ├── slides/
-│   ├── slides.pdf             3-5 defence slides
+│   ├── slides.pdf             5 defence slides
 │   └── slides.tex             LaTeX source
 ├── runs/                      per-run JSON logs (shipped) + checkpoints (excluded)
 └── results/                   aggregated tables and figures (generated)

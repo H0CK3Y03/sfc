@@ -49,8 +49,10 @@ the CNN is saturated with 296 training windows while the transformer generally i
 data ($+5.7$ points from $5\,\%$ to $100\,\%$) and stays behind. Nearly five times the CNN's parameters, one head instead of four,
 removal of the positional encoding, and ReLU/post-LN variants all fall within seed noise,
 only depth and a multi-position training objective move the transformer.
-The one clear advantage is an exact curve of accuracy against the sensor-observation budget
-obtained from a single causal model (mean $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data over three seeds).
+The one clear structural advantage is an exact curve of accuracy against the
+sensor-observation budget from a single causal model (mean $84.6\pm2.2\,\%$ from $0.32\,$s
+of sensor data over three seeds); the accuracy itself is not higher -- a truncated CNN is
+comparable at $16$ samples and better from $32$ on.
 \end{abstract}
 
 \section{Problem and goal}
@@ -318,21 +320,25 @@ $1.5$ points behind at $100\,\%$.}
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.62\linewidth]{fig_early_classification.pdf}
-\caption{Accuracy against the number of timesteps available at prediction time, for the
-causal model trained with the anytime objective (mean and sample standard deviation over
-three seeds). For a $k$-sample prediction the model computes only $k$ timesteps, so the
-horizontal axis is a sensor-observation budget, not a measured wall-clock inference
-latency, and because of the mask the values are exact prefix results, not truncation
-artefacts.}
+\caption{Accuracy against the number of timesteps available at prediction time (mean and
+sample standard deviation over three seeds). The causal transformer (trained with the anytime
+objective) and the CNN truncated to the same prefixes are both shown: the CNN is comparable at
+$16$ samples and better from $32$ on, so the transformer's advantage here is exactness and a
+single model for every latency, not accuracy. For a $k$-sample prediction the transformer
+computes only $k$ timesteps, so the axis is a sensor-observation budget, not a measured
+wall-clock latency.}
 \label{fig:early}
 \end{figure}
 
-Figure~\ref{fig:early} shows the one clear advantage of the transformer. A single causal model
-reaches $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data ($16$ samples) and $90.0\pm2.0\,\%$ from
-the full $2.56\,$s window (three-seed means, the aggregate the figure plots), the last
-$80\,\%$ of the window buys about five points. A CNN trained on full
-windows can also be truncated, but that is a distribution shift for it, so we do not claim a
-symmetric comparison. The axis is the amount of sensor data observed, not measured inference
+Figure~\ref{fig:early} shows what the causal transformer buys, and what it does not. A single
+causal model reaches $84.6\pm2.2\,\%$ from $0.32\,$s of sensor data ($16$ samples) and
+$90.0\pm2.0\,\%$ from the full $2.56\,$s window (three-seed means, the aggregate the figure
+plots; the last $80\,\%$ of the window buys about five points). The same figure contains the
+CNN truncated to the same prefixes, and it is \emph{comparable at $16$ samples ($84.1\,\%$)
+and better from $32$ samples on} ($89.5$ versus $88.1\,\%$ at $32$, $91.4$ versus
+$90.0\,\%$ at $128$). The advantage is therefore not accuracy: it is that the transformer's numbers are
+*exact* prefix results from one model, whereas the CNN is evaluated outside the distribution it
+was trained on and would have to be retrained for each latency to compete fairly. The axis is the amount of sensor data observed, not measured inference
 time: the transformer does compute fewer timesteps for shorter prefixes, but we did not
 benchmark wall-clock latency.
 
