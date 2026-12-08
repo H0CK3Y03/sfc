@@ -11,7 +11,7 @@
 \projectinfo{
   date={2026/27},
   title={Attention vs.\ convolution\\on wearable sensor data},
-  title.footer={Attention vs. convolution on wearable sensor data},
+  title.footer={Attention vs. convolution on inertial data},
   author.name={Adam},
   author.surname={Veselý},
   author.title.first={},
@@ -38,27 +38,25 @@
 % ---------------------------------------------------------------------------- 2
 \begin{frame}
   \frametitle{Question, method and evaluation}
-  \textbf{Question:} Does self-attention beat local convolution on short wearable-sensor
-  windows?
+  \textbf{Question:} does self-attention beat a 1D CNN on 2.56\,s sensor windows?
 
-  \vspace{0.12cm}
+  \vspace{0.15cm}
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
       \textbf{Task}\\[2pt]
-      \footnotesize
-      UCI HAR: 128 samples $\times$ 9 channels (2.56\,s)\\
-      $\rightarrow$ 6 activities\\[5pt]
+      \small
+      UCI HAR: $128\times9$ windows $\rightarrow$ 6 activities\\[6pt]
       \textbf{Comparison}\\[2pt]
-      Transformer, 1D CNN, GRU, logistic regression
+      Transformer, 1D CNN, GRU, logreg
     \end{column}
     \begin{column}{0.48\textwidth}
       \textbf{Protocol}\\[2pt]
-      \footnotesize
-      Subject-disjoint test; scaler fit on training data\\
-      3 seeds per stochastic model; paired comparisons\\[5pt]
+      \small
+      Subject-disjoint; scaler on train only\\
+      3 seeds; paired 95\,\% CIs\\[6pt]
       \textbf{Contribution}\\[2pt]
-      Hand-written multi-head attention; causal mask and anytime loss enable exact
-      prefix predictions
+      Hand-written multi-head attention\\
+      Causal mask + all-prefix training
     \end{column}
   \end{columns}
 
@@ -73,7 +71,7 @@
 
 % ---------------------------------------------------------------------------- 3
 \begin{frame}
-  \frametitle{Main result: the CNN leads at much lower cost}
+  \frametitle{Main result: no accuracy win, at $\sim$19$\times$ the cost}
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
       \scriptsize
@@ -92,29 +90,29 @@
       \vspace{0.25cm}
       \footnotesize
       Transformer $-$ CNN: $-0.015\,[-0.041,+0.006]$\\
-      95\,\% paired interval; 3 seeds.
+      95\,\% paired interval crosses zero\\
+      with 3 seeds $\Rightarrow$ not distinguishable.
     \end{column}
     \begin{column}{0.50\textwidth}
       \includegraphics[width=\linewidth]{fig_data_efficiency.pdf}
     \end{column}
   \end{columns}
 
-  \vspace{0.1cm}
+  \vspace{0.2cm}
   \footnotesize
-  CNN plateaus with 296 training windows; the transformer still trails at 100\,\%.
-  Training times are from a 16-core CPU.
+  CNN plateaus with 296 windows; transformer still trails at 100\,\%. Timings: 16-core CPU.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 4
 \begin{frame}
   \frametitle{Prefix prediction: exactness, not higher accuracy}
   \centering
-  \includegraphics[width=0.70\linewidth]{fig_early_classification.pdf}
+  \vspace*{0.15cm}
+  \includegraphics[trim=0bp 3bp 5bp 19bp,clip,width=0.75\linewidth]{fig_early_classification.pdf}
 
-  \vspace{0.05cm}
+  \vspace{0.1cm}
   \footnotesize
-  At 16 samples (0.32\,s), the CNN is comparable; from 32 onward it is better.
-  Prefix results are exact, but the x-axis is sensor time, not measured latency.
+  CNN comparable at 16 samples; better from 32. Exact prefixes, $x$ = sensor time, not latency.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 5
@@ -131,6 +129,12 @@
     \item Validation on 4 subjects is near-saturated, making early stopping noisy.
           More seeds and subject-wise cross-validation are the next steps.
   \end{itemize}
+
+  \vspace{0.4cm}
+  \begin{beamercolorbox}[wd=\textwidth,sep=6pt,rounded=true]{block body}
+    \small\textbf{Bottom line:} no accuracy win at $\sim$19$\times$ the cost;\\
+    exact prefix curves are the real contribution.
+  \end{beamercolorbox}
 \end{frame}
 
 \end{document}

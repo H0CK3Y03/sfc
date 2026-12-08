@@ -40,39 +40,51 @@ after the first run and creates `results/inspect_sitting*`.
 
 Do not read the slides. Each slide has one job.
 
-### Slide 1 — the question (20 s)
+### Slide 1 — the question (10 s)
 *"I compared a transformer encoder with a 1D CNN, a GRU and a logistic regression on six
-activities from 128×9 inertial windows. The question was whether self-attention beats local
-convolution at this scale, and under what conditions."*
+activities from 2.56-second inertial windows. The question was whether self-attention beats
+local convolution at this scale."*
 
-### Slide 2 — the mechanism (40 s)
-Point at the formula and say: *"query, key, value are three learned views of the same window;
-scores are Q·Kᵀ scaled by 1/√d_k, softmax makes each row a distribution, and multiplying by V
-routes information. Multi-head keeps several similarity criteria separate. The causal mask
-makes position t a function of timesteps 0..t, so a prediction from k samples is exact."*
+### Slide 2 — question, method and evaluation (50 s)
+*"The question is whether self-attention beats a 1D CNN on 2.56-second windows. I used UCI HAR,
+128×9 windows and six activities, and compared four models. The test split is subject-disjoint,
+four held-out volunteers are used for validation, the scaler is fitted on training data only,
+and every stochastic model is run with three seeds; differences are paired 95 % intervals. The
+contribution is a hand-written multi-head attention block trained with a causal mask on all
+prefixes."*
+
+Point at the formula and say: *"Q, K and V are three learned views of the same window; scores
+are Q·Kᵀ scaled by 1/√d_k; softmax makes each row a distribution; multiplying by V routes
+information. The causal mask makes position t a function of timesteps 0..t, so a prediction
+from k samples is exact."*
+
 Then: *"It is implemented by hand in `src/attention.py` and verified against PyTorch's
-implementation — the test compares the outputs numerically."*
+implementation — the outputs agree to better than 10⁻⁵, with 32 unit tests."*
 
-### Slide 3 — the protocol (30 s)
-*"Official subject-disjoint train/test; four held-out volunteers for validation; the scaler
-fitted on the training subset only; test evaluated once. Four models at matched capacity, three
-seeds, paired comparisons."*
+### Slide 3 — the main result (50 s) ← show the table and the data-efficiency figure
+*"The CNN reaches 91.5 ± 1.1, the best transformer 90.0 ± 2.0. The paired difference is
+−1.5 points with a 95 % interval of [−4.1, +0.6]. The interval crosses zero, so with three
+seeds I cannot detect a difference — which is not the same as equivalence. At matched capacity,
+attention does not beat convolution, and it costs about nineteen times more to train."*
 
-### Slide 4 — the result (50 s) ← show the figure
-Show `results/fig_main_comparison.png` or the table. *"The CNN reaches 91.5 ± 1.1, the best
-transformer 90.0 ± 2.0; the paired difference is −1.5 points with a 95 % interval of
-[−4.1, +0.6], so with three seeds I cannot detect a difference — which is not the same as
-equivalence. At matched capacity, attention does not beat convolution, and it costs about
-twenty times more to train."*
+Then point at the data-efficiency plot: *"The CNN is flat from 296 windows; the transformer
+gains 5.7 points with data and is still behind at 100 %. The training times are from a 16-core
+CPU, not the grader's two-vCPU machine."*
 
-Then `fig_data_efficiency.png`: *"The reason is visible here: the CNN is flat from 296 windows,
-while the transformer gains 5.7 points with data and is still 1.5 behind at 100 %."*
+### Slide 4 — prefix prediction (30 s) ← show the figure
+*"The one consistent design gain is exactness: one causal model, trained on all prefixes, gives
+an exact accuracy-versus-sensor-time curve. At 16 samples (0.32 s) the CNN is comparable; from
+32 samples it is better. The gain is exactness and one model, not accuracy. The x-axis is
+sensor time, not measured latency."*
 
-### Slide 5 — the takeaway (20 s)
-*"What attention does give is exactness: one causal model, trained with an anytime objective,
-gives an exact accuracy-versus-sensor-time curve. What it does not give is higher accuracy —
-a truncated CNN is comparable at 16 samples and better from 32. The negative result is the
-result: with this data, the inductive bias of a convolution is worth more than attention."*
+### Slide 5 — conclusion (30 s)
+*"So the answer is: the transformer nearly matches but does not outperform; its point estimate
+is 1.5 points lower at about nineteen times the cost. With three seeds the interval is too
+coarse to claim a difference, and the wider-model comparison is confounded because it also
+changed the learning rate, epochs and patience. Validation on four subjects is near-saturated,
+so early stopping is noisy; more seeds and subject-wise cross-validation are the next steps.
+The bottom line: no accuracy win at roughly nineteen times the cost; the exact prefix curves
+are the real contribution."*
 
 ---
 
