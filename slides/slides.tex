@@ -45,18 +45,19 @@
     \begin{column}{0.48\textwidth}
       \textbf{Task}\\[2pt]
       \small
-      UCI HAR: $128\times9$ windows $\rightarrow$ 6 activities\\[6pt]
+      UCI HAR: 128 samples $\times$ 9 channels\\
+      per window $\rightarrow$ 6 activities\\[6pt]
       \textbf{Comparison}\\[2pt]
       Transformer, 1D CNN, GRU, logreg
     \end{column}
     \begin{column}{0.48\textwidth}
       \textbf{Protocol}\\[2pt]
       \small
-      Subject-disjoint; scaler on train only\\
-      3 seeds; paired 95\,\% CIs\\[6pt]
+      Subject-disjoint, scaler on train only\\
+      3 seeds, paired 95\,\% CIs\\[6pt]
       \textbf{Contribution}\\[2pt]
       Hand-written multi-head attention\\
-      Causal mask + all-prefix training
+      Causal mask + anytime loss
     \end{column}
   \end{columns}
 
@@ -71,7 +72,7 @@
 
 % ---------------------------------------------------------------------------- 3
 \begin{frame}
-  \frametitle{Main result: no accuracy win, at $\sim$19$\times$ the cost}
+  \frametitle{Main result: 1.5-point point-estimate gap}
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
       \scriptsize
@@ -89,9 +90,10 @@
 
       \vspace{0.25cm}
       \footnotesize
-      Transformer $-$ CNN: $-0.015\,[-0.041,+0.006]$\\
-      95\,\% paired interval crosses zero\\
-      with 3 seeds $\Rightarrow$ not distinguishable.
+      CNN has the higher point estimate:\\
+      Transformer $-$ CNN $= -1.5$ points,\\
+      95\,\% paired interval $[-4.1,+0.6]$ crosses zero,\\
+      with 3 seeds not distinguishable.
     \end{column}
     \begin{column}{0.50\textwidth}
       \includegraphics[width=\linewidth]{fig_data_efficiency.pdf}
@@ -100,40 +102,39 @@
 
   \vspace{0.2cm}
   \footnotesize
-  CNN plateaus with 296 windows; transformer still trails at 100\,\%. Timings: 16-core CPU.
+  CNN plateaus with 296 windows, transformer still below at 100\,\%. Timings: 16-core CPU.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 4
 \begin{frame}
   \frametitle{Prefix prediction: exactness, not higher accuracy}
   \centering
-  \vspace*{0.15cm}
-  \includegraphics[trim=0bp 3bp 5bp 19bp,clip,width=0.75\linewidth]{fig_early_classification.pdf}
+  \vspace*{0.1cm}
+  \includegraphics[trim=0bp 3bp 5bp 19bp,clip,width=0.72\linewidth]{fig_early_classification.pdf}
 
   \vspace{0.1cm}
   \footnotesize
-  CNN comparable at 16 samples; better from 32. Exact prefixes, $x$ = sensor time, not latency.
+  CNN truncated per prefix, not retrained, comparable at 16 samples, better at 32+,\\
+  $x$ = sensor-observation budget, not measured latency.
 \end{frame}
 
 % ---------------------------------------------------------------------------- 5
 \begin{frame}
   \frametitle{Conclusion: what the results do—and do not—show}
   \begin{itemize}
-    \item \textbf{Main finding:} the transformer nearly matches, but does not outperform,
-          the CNN; its point estimate is 1.5 points lower and training took about 19$\times$
-          longer.
-    \item The interval crosses zero, so we cannot detect a difference—not claim equivalence.
-          With only 3 seeds, the interval is coarse.
+    \item \textbf{Main finding:} CNN 0.915 vs transformer 0.900, training 20\,s vs 375\,s.
+    \item The paired interval $[-4.1,+0.6]$ crosses zero: with 3 seeds, the difference
+          is not distinguishable---not evidence of equivalence.
     \item The wider-model comparison also changed learning rate, epochs and patience:
           it cannot isolate the effect of capacity.
     \item Validation on 4 subjects is near-saturated, making early stopping noisy.
           More seeds and subject-wise cross-validation are the next steps.
   \end{itemize}
 
-  \vspace{0.4cm}
+  \vfill
   \begin{beamercolorbox}[wd=\textwidth,sep=6pt,rounded=true]{block body}
-    \small\textbf{Bottom line:} no accuracy win at $\sim$19$\times$ the cost;\\
-    exact prefix curves are the real contribution.
+    \small\textbf{Bottom line:} exact prefix curves are the contribution,\\
+    the accuracy gap is not resolvable with 3 seeds.
   \end{beamercolorbox}
 \end{frame}
 

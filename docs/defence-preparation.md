@@ -84,7 +84,7 @@ You do not need to *prove* these again; you need to be ready to **show** them (s
 the slide now say the transformer's advantage is **exactness and one model for every latency —
 not accuracy**, and the CNN curve is acknowledged explicitly.
 
-**Say this:** *"The transformer does not win on accuracy there: a truncated CNN is comparable
+**Say this:** *"The accuracy advantage is not there: a truncated CNN is comparable
 at 16 samples and better from 32. What the causal model gives is that every point is an
 exact prefix result from a single trained model, and predicting from k samples computes only k
 timesteps. A fair accuracy comparison at a fixed latency would require retraining the CNN for
@@ -232,14 +232,15 @@ of the mask; a forward hook test asserts the model receives only k timesteps.
 **What is the anytime loss?**
 Cross-entropy averaged over several readout positions K = {15, 31, …, 127}:
 `L = (1/|K|) Σ_k CE(head(h_k), y)`. Each h_k summarises timesteps 0..k under the causal mask,
-so one model is trained to be correct at several latencies. It acts as deep supervision; it is
-the only design change that reliably improved the transformer (+2.3 points, 3/3 seeds).
+so one model is trained to be correct at several latencies. It acts as deep supervision; it
+gave the largest improvement in the ablation (+2.3 points, 3/3 seeds), though with only three
+seeds that is exploratory.
 
 **Why does the causal model beat the bidirectional one?**
 The mask restricts information, but the multi-position objective regularises: every prefix
 must be class-discriminative. We separated the two effects: the causal mask alone (loss only
 at the last position) is worth +0.2 points, while adding the anytime loss is worth +2.3 and
-was ahead on all three seeds — so the gain is the objective, not the mask.
+was ahead on all three seeds — so the evidence points to the objective rather than the mask.
 
 **Where is the mask built and applied?**
 `build_mask` in `src/attention.py`; applied inside `scaled_dot_product_attention` before the
@@ -299,12 +300,12 @@ With n = 3 the normal approximation is meaningless. The exact sign-flip test enu
 **So what can you claim?**
 For the best transformer vs CNN: −1.5 points, [−4.1, +0.6], 1/3 seeds — cannot detect a
 difference, which is **not** equivalence. For the bidirectional transformer: −3.8, [−5.6,
-−2.0], 0/3 — reliably worse.
+−2.0], 0/3 — worse on all three seeds.
 
 **Multiple comparisons?**
 We did not correct for them; with ~10 ablations at n = 3, treat every "effect" as suggestive.
-The one we trust is the anytime objective because it was +2.3 with a tight interval and 3/3
-seeds.
+The strongest signal is the anytime objective (+2.3, tight interval, 3/3 seeds), but with only
+three seeds treat it as exploratory.
 
 ### 6.5 Results and interpretation
 

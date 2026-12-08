@@ -36,7 +36,7 @@ after the first run and creates `results/inspect_sitting*`.
 
 ---
 
-## 1. The 3-minute talk (5 slides, ~35 s each)
+## 1. The 3-minute talk (5 slides, 10 + 50 + 50 + 30 + 30 s = 2:50)
 
 Do not read the slides. Each slide has one job.
 
@@ -50,8 +50,8 @@ local convolution at this scale."*
 128×9 windows and six activities, and compared four models. The test split is subject-disjoint,
 four held-out volunteers are used for validation, the scaler is fitted on training data only,
 and every stochastic model is run with three seeds; differences are paired 95 % intervals. The
-contribution is a hand-written multi-head attention block trained with a causal mask on all
-prefixes."*
+contribution is a hand-written multi-head attention block trained with a causal mask and an
+anytime loss (the loss is evaluated at every prefix)."*
 
 Point at the formula and say: *"Q, K and V are three learned views of the same window; scores
 are Q·Kᵀ scaled by 1/√d_k; softmax makes each row a distribution; multiplying by V routes
@@ -62,29 +62,30 @@ Then: *"It is implemented by hand in `src/attention.py` and verified against PyT
 implementation — the outputs agree to better than 10⁻⁵, with 32 unit tests."*
 
 ### Slide 3 — the main result (50 s) ← show the table and the data-efficiency figure
-*"The CNN reaches 91.5 ± 1.1, the best transformer 90.0 ± 2.0. The paired difference is
-−1.5 points with a 95 % interval of [−4.1, +0.6]. The interval crosses zero, so with three
-seeds I cannot detect a difference — which is not the same as equivalence. At matched capacity,
-attention does not beat convolution, and it costs about nineteen times more to train."*
+*"The CNN has the higher point estimate, 91.5 ± 1.1 against 90.0 ± 2.0 for the best
+transformer. The paired difference is −1.5 points with a 95 % interval of [−4.1, +0.6]. The
+interval crosses zero, so with three seeds the difference is not distinguishable — which is not
+the same as equivalence. At matched capacity there is no detectable advantage for attention,
+and training takes about nineteen times longer."*
 
 Then point at the data-efficiency plot: *"The CNN is flat from 296 windows; the transformer
 gains 5.7 points with data and is still behind at 100 %. The training times are from a 16-core
 CPU, not the grader's two-vCPU machine."*
 
 ### Slide 4 — prefix prediction (30 s) ← show the figure
-*"The one consistent design gain is exactness: one causal model, trained on all prefixes, gives
-an exact accuracy-versus-sensor-time curve. At 16 samples (0.32 s) the CNN is comparable; from
-32 samples it is better. The gain is exactness and one model, not accuracy. The x-axis is
-sensor time, not measured latency."*
+*"The one consistent design gain is exactness: one causal model, trained with the anytime loss,
+gives an exact accuracy-versus-sensor-time curve. The CNN curve is a truncated CNN evaluated at
+each prefix, not a model retrained for every prefix. At 16 samples (0.32 s) it is comparable;
+from 32 samples it is better. The gain is exactness and one model, not a clear accuracy gain.
+The x-axis is the sensor-observation budget, not measured latency."*
 
 ### Slide 5 — conclusion (30 s)
-*"So the answer is: the transformer nearly matches but does not outperform; its point estimate
-is 1.5 points lower at about nineteen times the cost. With three seeds the interval is too
-coarse to claim a difference, and the wider-model comparison is confounded because it also
-changed the learning rate, epochs and patience. Validation on four subjects is near-saturated,
-so early stopping is noisy; more seeds and subject-wise cross-validation are the next steps.
-The bottom line: no accuracy win at roughly nineteen times the cost; the exact prefix curves
-are the real contribution."*
+*"So the answer is: the CNN has the higher point estimate — 1.5 points — and trains about
+nineteen times faster. With three seeds the interval is too coarse to call that a difference,
+and the wider-model comparison is confounded because it also changed the learning rate, epochs
+and patience. Validation on four subjects is near-saturated, so early stopping is noisy; more
+seeds and subject-wise cross-validation are the next steps. The bottom line: the exact prefix
+curves are the contribution; the accuracy gap is not resolvable with three seeds."*
 
 ---
 
@@ -151,7 +152,7 @@ p = 0.25, so I say 'cannot detect', not 'equivalent'."*
 
 ### "Is the early-classification claim right?" → show Figure 2 **with the CNN curve**
 
-Say the fixed version: *"The transformer does not win on accuracy there: the truncated CNN is
+Say the fixed version: *"The accuracy advantage is not there: the truncated CNN is
 comparable at 16 and better from 32. The advantage is exactness and one model for every
 latency; a fair accuracy comparison would need the CNN retrained per latency."*
 
@@ -189,13 +190,14 @@ full pipeline — the first is hours, the second ~2 min on 16 cores but slower o
    a test that measures it."*
 3. *"The causal mask makes position t depend only on 0..t, so a prefix prediction is exact and
    costs only k timesteps."*
-4. *"The anytime loss trains the classifier at several positions at once; it is the only design
-   change that reliably improved the transformer (+2.3 points, 3/3 seeds)."*
+4. *"The anytime loss trains the classifier at several positions at once; it gave the largest
+   improvement in the ablation (+2.3 points, 3/3 seeds), but with only three seeds I treat that
+   as exploratory."*
 5. *"Validation is subject-wise because windows overlap; test is untouched until the end."*
-6. *"At matched capacity the transformer does not beat the CNN: −1.5 points, interval
-   [−4.1, +0.6], so I cannot detect a difference — and that is not equivalence."*
-7. *"The CNN is saturated with 296 windows; attention keeps improving but does not catch up in
-   the data we have."*
+6. *"At matched capacity the CNN has the higher point estimate: −1.5 points, interval
+   [−4.1, +0.6]. I cannot detect a difference with three seeds — and that is not equivalence."*
+7. *"The CNN is saturated with 296 windows; attention keeps improving, but its point estimate is
+   still below the CNN at 100 %."*
 8. *"Attention stayed near-uniform, so the encoder behaves like an MLP with pooling; that
    explains both the deficit and why removing positional encoding did not hurt."*
 9. *"The capacity run is a wider model under a different optimiser setting, not a pure capacity
