@@ -16,7 +16,9 @@
 #
 # presentations/ is EXCLUDED on purpose: those are the course's own lecture PDFs (35 MB of
 # third-party material), not the student's work. assignment.txt is excluded for the same
-# reason. Both stay in the working directory, they just do not belong in the submission.
+# reason. sentinel/ is a reference checkout of another project (used as the source of the
+# FIT presentation template); the template files themselves are vendored under slides/.
+# All three stay in the working directory, they just do not belong in the submission.
 #
 # Usage:
 #   bash make_submission.sh xlogin00
@@ -78,6 +80,8 @@ fi
 rm -f "$NAME"
 # -r = recursive, -9 = best compression.
 # -x = exclude: generated/huge/regenerable things.
+# `${LOGIN}-*.pdf` are files exported from the information system (automated grading
+# feedback); they are useful locally but are not part of the submission.
 # Per-run JSON logs of the canonical grid DO ship (~0.5 MB): they let a reader reproduce
 # every table and figure with `bash run_evaluate.sh` without training. Checkpoints (20 MB)
 # and scratch directories do not.
@@ -91,10 +95,13 @@ zip -r -9 "$NAME" . \
   -x "results_tune/*" \
   -x "data/raw/*" \
   -x "presentations/*" \
+  -x "sentinel/*" \
   -x "assignment.txt" \
   -x "**/__pycache__/*" \
   -x "*.pyc" \
   -x "*.aux" -x "*.log" -x "*.out" -x "*.nav" -x "*.snm" -x "*.toc" -x "*.vrb" \
+  -x "*.fdb_latexmk" -x "*.fls" -x "*.synctex.gz" \
+  -x "${LOGIN}-*.pdf" \
   -x "*.zip" \
   -x ".git/*" \
   > /dev/null

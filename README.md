@@ -208,8 +208,11 @@ without training. Both can be overridden explicitly with `OUT=` and `RES=`.
 │   ├── outline.md             page budget and writing plan
 │   └── theory-notes.md        report-ready explanations with all the numbers
 ├── slides/
-│   ├── slides.pdf             5 defence slides
-│   └── slides.tex             LaTeX source
+│   ├── slides.pdf             5 defence slides (official FIT template)
+│   ├── slides.tex             LaTeX source
+│   ├── latexmkrc              puts template/ on TEXINPUTS
+│   ├── template/              fitthesispresn.cls + beamerthemeFIT (vendored)
+│   └── img/                   FIT logo PDFs used by the theme
 ├── runs/                      per-run JSON logs (shipped) + checkpoints (excluded)
 └── results/                   aggregated tables and figures (generated)
 ```
@@ -592,17 +595,22 @@ As permitted by the assignment, generative AI tools were used for:
 
 ## 12. Building the report and the slides
 
-Both are LaTeX and need only `pdflatex` (part of TeX Live, no extra packages beyond the
-standard ones):
+Both are LaTeX and need only TeX Live, no extra packages beyond the standard ones
+(`newcent` and the `beamer` classes are part of a normal TeX Live installation):
 
 ```bash
 cd report  && pdflatex report.tex && pdflatex report.tex   # twice: cross-references
-cd slides  && pdflatex slides.tex
+cd slides  && latexmk -pdf slides.tex                       # latexmkrc sets TEXINPUTS
 ```
 
+The slides use the official FIT presentation template (`fitthesispresn.cls`, the
+`beamerthemeFIT` family and the FIT logos); a copy is vendored in `slides/template/`
+and `slides/img/`, so the build needs nothing outside the repository. If you invoke
+`pdflatex` directly, prefix it with `TEXINPUTS=./template:`.
+
 Before submitting, edit the three macros at the top of `report/report.tex`
-(`\studentname`, `\studentlogin`, `\variant`) and the two at the top of
-`slides/slides.tex`. The figures are pulled directly from `results/`, so re-running
+(`\studentname`, `\studentlogin`, `\variant`) and the `\projectinfo{...}` block at the
+top of `slides/slides.tex`. The figures are pulled directly from `results/`, so re-running
 `src/evaluate.py` and rebuilding the report keeps text and figures consistent.
 
 ## 13. References

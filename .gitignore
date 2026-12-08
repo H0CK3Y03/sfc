@@ -20,5 +20,11 @@ lecture-mapping.md
 *.toc
 *.vrb
 *.synctex.gz
+*.fdb_latexmk
+*.fls
+
+# Reference checkout of another project (source of the FIT slide template); not part of
+# this project and never shipped.
+sentinel/
 results_quick/
 results_*/
