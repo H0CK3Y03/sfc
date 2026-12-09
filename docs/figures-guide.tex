@@ -7,6 +7,7 @@
 \usepackage{microtype}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{tabularx}
 \usepackage{float}
 \usepackage{xcolor}
 \usepackage[font=small,labelfont=bf]{caption}
@@ -87,6 +88,84 @@ timesteps arrive?\\
 \end{table}
 
 \tableofcontents
+\newpage
+
+% --------------------------------------------------------------------------------------
+\section{What the graphs are and what they measure}
+
+This section is the short version. The detailed reading notes for each figure follow in the
+later sections.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}
+                               >{\raggedright\arraybackslash}p{0.12\linewidth}
+                               >{\raggedright\arraybackslash}p{0.24\linewidth}
+                               >{\raggedright\arraybackslash}X@{}}
+\toprule
+Figure & Graph type & Axes & What we measure\\
+\midrule
+\figref{fig\_main\_comparison} & Horizontal bars &
+$x$: test macro-F1; $y$: model &
+Final model quality at 100\,\% training data; 3-seed means, error bars show seed spread.\\
+\figref{fig\_data\_efficiency} & Line plot, log $x$ &
+$x$: fraction of training windows (5--100\,\%); $y$: test macro-F1 &
+How each model improves as training data grows.\\
+\figref{fig\_early\_classification} & Line plot &
+$x$: timesteps available (16--128; 0.32--2.56\,s); $y$: test accuracy &
+Accuracy when the model may see only the first $k$ timesteps.\\
+\figref{fig\_training\_curves} & Line plot &
+$x$: epoch; $y$: validation macro-F1 &
+Training and validation behaviour, including why early stopping is noisy; first seed only.\\
+\figref{fig\_confusion} & $6\times6$ heatmap &
+Rows: true class; columns: predicted class; colour: count &
+Which classes the best transformer confuses on the test set.\\
+\figref{fig\_attention\_maps} & Grid of heatmaps &
+$x$: key timestep; $y$: query timestep; colour: attention weight &
+What individual layer-1 heads attend to in one WALKING and one SITTING window; qualitative.\\
+\figref{fig\_attention\_lags} & Line plot &
+$x$: time lag (0 = same timestep); $y$: attention weight / uniform baseline &
+Whether attention prefers recent or distant timesteps, averaged over the whole test set.\\
+\figref{inspect\_sitting} & Four panels &
+Input signal, attention matrix, last-query row, output probabilities &
+A walkthrough of one real SITTING window: what the model sees, where head 1 looks, and what it predicts.\\
+\figref{inspect\_sitting\_timesteps} & Two panels &
+$x$: timesteps used; top: $P(\text{final prediction})$; bottom: predicted class &
+How the decision for that one window evolves as more sensor data arrives.\\
+\bottomrule
+\end{tabularx}
+\caption{At-a-glance summary of the nine figures.}
+\end{table}
+
+\textbf{Three groups.}
+\begin{itemize}
+  \item \textbf{Performance metrics:}\\
+        \figref{fig\_main\_comparison},
+        \figref{fig\_data\_efficiency},
+        \figref{fig\_early\_classification}.
+  \item \textbf{Training and error analysis:}\\
+        \figref{fig\_training\_curves},
+        \figref{fig\_confusion}.
+  \item \textbf{Mechanism and qualitative analysis:}\\
+        \figref{fig\_attention\_maps},
+        \figref{fig\_attention\_lags},\\
+        \figref{inspect\_sitting},
+        \figref{inspect\_sitting\_timesteps}.
+\end{itemize}
+
+\textbf{Two important measurement notes.}
+\begin{itemize}
+  \item \textbf{Macro-F1} is the main metric: the unweighted mean of the six per-class F1
+        scores. \textbf{Accuracy} is used in \figref{fig\_early\_classification}, because that
+        experiment is about correctness at different prefix lengths.
+  \item The early-classification $x$-axis is the \textbf{sensor-observation budget}, not
+        wall-clock latency. The attention maps show what a head did on one window; the
+        aggregate attention measurement is \figref{fig\_attention\_lags}.
+\end{itemize}
+
 \newpage
 
 % --------------------------------------------------------------------------------------
@@ -632,6 +711,7 @@ early; it is not an average early-classification curve. The aggregate version is
 \newpage
 
 % --------------------------------------------------------------------------------------
+\phantomsection
 \section*{The overall story}
 \addcontentsline{toc}{section}{The overall story}
 
